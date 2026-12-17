@@ -1,11 +1,10 @@
 # Contributing
 
-Open an issue first for a large change, thus we can agree on the shape
-before you write it. Small fixes can go straight to a pull request.
+Open an issue first for a large change. Small fixes can go straight to a pull request.
 
 ## Build and check
 
-With Rust 1.88 or later:
+Using Rust 1.88 or later:
 
 ```sh
 cargo build
@@ -27,8 +26,6 @@ When a change to the screen is on purpose, update them with
 - Git work runs on worker threads. The screen never waits for git.
 - No processor time when no key is pressed and no file changes.
 - Do not add a dependency for what a few lines can do.
-- Write comments in short, plain sentences
-  ([Simplified Technical English](https://www.asd-ste100.org)).
 
 ## Commits
 
