@@ -1719,6 +1719,7 @@ impl App {
                     return;
                 }
                 if self.repo.filter.take().is_some() {
+                    self.repo.commits.clear();
                     self.selected[3] = 0;
                     if let Some(git) = &self.git {
                         git.send(Req::LogFilter(None));
@@ -1837,6 +1838,12 @@ impl App {
                 }
             }
 
+            Action::RewordCommit | Action::InteractiveRebase | Action::SplitCommit
+                if self.repo.filter.is_some() =>
+            {
+                self.message = "clear the search first with esc".into();
+                self.message_ok = false;
+            }
             Action::RewordCommit => {
                 // Read the old message first. The window opens when it
                 // arrives.
@@ -2875,6 +2882,27 @@ mod tests {
         app.selected[1] = src;
         app.apply(Action::ToggleMark);
         assert!(app.marked.is_empty(), "the same key drops them again");
+    }
+
+    #[test]
+    fn search_refuses_rebase_split_and_reword() {
+        let mut app = demo();
+        app.focus = 3;
+        app.repo.filter = Some("fix".into());
+        for action in [Action::InteractiveRebase, Action::SplitCommit, Action::RewordCommit] {
+            app.message.clear();
+            app.apply(action);
+            assert!(matches!(app.mode, Mode::Normal));
+            assert_eq!(app.message, "clear the search first with esc");
+            assert!(!app.message_ok);
+        }
+        app.apply(Action::ClearFilter);
+        assert!(app.repo.commits.is_empty());
+        app.apply(Action::InteractiveRebase);
+        assert!(matches!(app.mode, Mode::Normal));
+        app.repo.commits = demo().repo.commits;
+        app.apply(Action::SplitCommit);
+        assert!(matches!(app.mode, Mode::Confirm { .. }), "without a search the key works");
     }
 
     #[test]
