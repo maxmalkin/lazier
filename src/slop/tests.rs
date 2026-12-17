@@ -316,24 +316,6 @@ fn the_help_window_opens_scrolls_and_closes() {
 }
 
 #[test]
-fn a_failed_remove_asks_for_force() {
-    use crate::git::slop::{Done, Op, SlopMsg};
-    let mut m = sample();
-    let done = Done {
-        op: Op::Remove,
-        id: Some(3),
-        ok: false,
-        refused: true,
-        can_force: true,
-        output: vec!["it has changes".into()],
-    };
-    m.update(Msg::Slop(SlopMsg::Done(done)));
-    assert!(matches!(m.overlay, Overlay::Confirm { .. }));
-    key(&mut m, 'y');
-    assert_eq!(asked(&mut m), ["Req(Remove { id: 3, busy: false, force: true })"]);
-}
-
-#[test]
 fn done_messages_show_the_last_piece_of_a_progress_line() {
     use crate::git::slop::{Done, Op, SlopMsg};
     let mut m = sample();
@@ -821,4 +803,94 @@ fn no_size_makes_the_screens_panic() {
             }
         }
     }
+}
+
+fn refused_remove(id: u32) -> Msg {
+    use crate::git::slop::{Done, Op, SlopMsg};
+    let output = vec!["it has changes".to_string()];
+    let done =
+        Done { op: Op::Remove, id: Some(id), ok: false, refused: true, can_force: true, output };
+    Msg::Slop(SlopMsg::Done(done))
+}
+
+#[test]
+fn a_failed_remove_asks_for_force_with_f() {
+    let mut m = sample();
+    m.update(refused_remove(3));
+    assert!(matches!(m.overlay, Overlay::Confirm { armed: false, .. }));
+    m.arm();
+    key(&mut m, 'f');
+    assert_eq!(asked(&mut m), ["Req(Remove { id: 3, busy: false, force: true })"]);
+}
+
+#[test]
+fn a_double_tap_of_y_never_forces_a_remove() {
+    for gap in [0, 100, 300] {
+        let mut m = sample();
+        m.select_row(3);
+        key(&mut m, 'd');
+        m.out.clear();
+        key(&mut m, 'y');
+        assert_eq!(asked(&mut m), ["Req(Remove { id: 3, busy: false, force: false })"], "{gap}");
+        m.update(refused_remove(3));
+        key(&mut m, 'y');
+        m.arm();
+        key(&mut m, 'y');
+        key(&mut m, 'j');
+        key(&mut m, '\n');
+        assert!(asked(&mut m).is_empty(), "{gap}");
+        assert!(matches!(m.overlay, Overlay::Confirm { .. }));
+        key(&mut m, 'n');
+        assert!(matches!(m.overlay, Overlay::None));
+    }
+}
+
+#[test]
+fn a_keys_sent_before_the_force_prompt_is_drawn_cannot_answer_it() {
+    let mut m = sample();
+    m.update(refused_remove(3));
+    key(&mut m, 'f');
+    assert!(asked(&mut m).is_empty());
+    assert!(matches!(m.overlay, Overlay::Confirm { .. }));
+}
+
+#[test]
+fn a_late_done_waits_while_a_name_is_typed() {
+    let mut m = sample();
+    key(&mut m, 'n');
+    key(&mut m, 'a');
+    m.update(refused_remove(3));
+    assert!(matches!(m.overlay, Overlay::Input { .. }));
+    key(&mut m, 'y');
+    key(&mut m, 'f');
+    assert!(matches!(&m.overlay, Overlay::Input { buf, .. } if buf == "ayf"));
+    assert!(asked(&mut m).is_empty());
+    code(&mut m, KeyCode::Esc);
+    assert!(matches!(m.overlay, Overlay::Confirm { armed: false, .. }));
+}
+
+#[test]
+fn a_late_done_waits_while_help_is_open() {
+    let mut m = sample();
+    key(&mut m, '?');
+    m.update(refused_remove(3));
+    assert!(matches!(m.overlay, Overlay::Help(_)));
+    key(&mut m, 'y');
+    assert!(matches!(m.overlay, Overlay::Confirm { .. }));
+}
+
+#[test]
+fn control_and_alt_keys_do_not_answer_or_type() {
+    let mut m = sample();
+    key(&mut m, 'l');
+    let ctrl = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
+    m.update(Msg::Key(ctrl));
+    assert!(matches!(m.overlay, Overlay::Confirm { .. }));
+    let alt = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT);
+    m.update(Msg::Key(alt));
+    assert!(matches!(m.overlay, Overlay::Confirm { .. }));
+    key(&mut m, 'n');
+    key(&mut m, 'n');
+    m.update(Msg::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)));
+    assert!(matches!(&m.overlay, Overlay::Input { buf, .. } if buf.is_empty()));
 }

@@ -1,7 +1,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::layout;
-use super::model::{BriefUse, Model, Overlay, Screen};
+use super::model::{BriefUse, Model, Overlay, Screen, Then};
 use super::view;
 use crate::git::slop::Request;
 
@@ -41,7 +41,7 @@ impl Model {
         match self.overlay.clone() {
             Overlay::None => return false,
             Overlay::Help(at) => self.help_key(key.code, at),
-            Overlay::Confirm { then, .. } => self.confirm_key(key.code, then),
+            Overlay::Confirm { then, armed, .. } => self.confirm_key(key, then, armed),
             Overlay::Input { prompt, buf } => self.input_key(key, prompt, buf),
             Overlay::Error { .. } => self.overlay = Overlay::None,
         }
@@ -55,13 +55,15 @@ impl Model {
         };
     }
 
-    fn confirm_key(&mut self, code: KeyCode, then: super::model::Then) {
-        match code {
-            KeyCode::Char('y') => {
+    fn confirm_key(&mut self, key: KeyEvent, then: Then, armed: bool) {
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let yes = if matches!(then, Then::Remove(_, true)) { 'f' } else { 'y' };
+        match key.code {
+            KeyCode::Char(c) if c == yes && armed && plain => {
                 self.overlay = Overlay::None;
                 self.run_then(then);
             }
-            KeyCode::Char('n') | KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Char('n') | KeyCode::Esc if plain => self.overlay = Overlay::None,
             _ => {}
         }
     }
@@ -77,7 +79,9 @@ impl Model {
                 buf.pop();
                 self.overlay = Overlay::Input { prompt, buf };
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
+                if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 buf.push(c);
                 self.overlay = Overlay::Input { prompt, buf };
             }

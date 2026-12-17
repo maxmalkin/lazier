@@ -5,14 +5,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 
 use super::common::dim;
-use crate::slop::model::{Model, Overlay, Screen};
+use crate::slop::model::{Model, Overlay, Screen, Then};
 use crate::ui;
 
 pub fn render(frame: &mut Frame, body: Rect, m: &Model) {
     match &m.overlay {
         Overlay::None | Overlay::Input { .. } => {}
         Overlay::Help(scroll) => help(frame, body, m.screen, *scroll),
-        Overlay::Confirm { text, .. } => confirm(frame, body, text),
+        Overlay::Confirm { text, then, .. } => {
+            confirm(frame, body, text, matches!(then, Then::Remove(_, true)))
+        }
         Overlay::Error { cmd, lines } => error(frame, body, cmd, lines),
     }
 }
@@ -28,15 +30,15 @@ fn window(frame: &mut Frame, body: Rect, w: u16, h: u16, title: &str, color: Col
     Rect { x: inner.x + 1.min(inner.width), width: inner.width.saturating_sub(2), ..inner }
 }
 
-fn confirm(frame: &mut Frame, body: Rect, text: &str) {
+fn confirm(frame: &mut Frame, body: Rect, text: &str, force: bool) {
     let rows = text.lines().count() as u16;
     let inner = window(frame, body, 64, rows + 4, " Confirm ", Color::Yellow);
     let mut lines: Vec<Line<'static>> =
         text.lines().map(|l| Line::styled(l.to_string(), Style::new().fg(Color::White))).collect();
     lines.push(Line::default());
     lines.push(Line::from(vec![
-        Span::styled("Yes: ", ui::DESC),
-        Span::styled("y", ui::KEY),
+        Span::styled(if force { "Remove anyway: " } else { "Yes: " }, ui::DESC),
+        Span::styled(if force { "f" } else { "y" }, ui::KEY),
         dim(" | "),
         Span::styled("No: ", ui::DESC),
         Span::styled("n / esc", ui::KEY),

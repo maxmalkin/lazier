@@ -11,7 +11,7 @@ impl Model {
             self.base.name,
             self.base.name
         );
-        self.overlay = Overlay::Confirm { text, then: Then::Land(id) };
+        self.overlay = Overlay::Confirm { text, then: Then::Land(id), armed: true };
     }
 
     pub fn confirm_remove(&mut self, id: RowId) {
@@ -21,7 +21,7 @@ impl Model {
         }
         let text =
             format!("Remove the worktree {}?\nIts branch goes too, if it is merged.", r.name());
-        self.overlay = Overlay::Confirm { text, then: Then::Remove(id, false) };
+        self.overlay = Overlay::Confirm { text, then: Then::Remove(id, false), armed: true };
     }
 
     pub fn run_then(&mut self, then: Then) {

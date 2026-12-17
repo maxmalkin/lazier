@@ -45,7 +45,7 @@ pub enum Then {
 pub enum Overlay {
     None,
     Help(usize),
-    Confirm { text: String, then: Then },
+    Confirm { text: String, then: Then, armed: bool },
     Input { prompt: String, buf: String },
     Error { cmd: String, lines: Vec<String> },
 }
@@ -245,6 +245,7 @@ pub struct Model {
     pub brief_use: Option<(RowId, BriefUse)>,
     pub hooks: Vec<HookStatus>,
     pub env: Env,
+    pub held: VecDeque<Done>,
 }
 
 pub fn assign_tag(name: &str, used: &HashSet<char>) -> char {
@@ -304,6 +305,7 @@ impl Model {
             brief_use: None,
             hooks: Vec::new(),
             env,
+            held: VecDeque::new(),
         }
     }
 
@@ -376,6 +378,7 @@ impl Model {
         }
         self.resort();
         self.sync();
+        self.release();
         true
     }
 
@@ -662,13 +665,32 @@ impl Model {
         self.sync_brief(id, rev);
     }
 
+    pub fn arm(&mut self) {
+        if let Overlay::Confirm { armed, .. } = &mut self.overlay {
+            *armed = true;
+        }
+    }
+
+    pub fn release(&mut self) {
+        while matches!(self.overlay, Overlay::None)
+            && let Some(d) = self.held.pop_front()
+        {
+            self.show_done(d);
+        }
+    }
+
     fn on_done(&mut self, d: Done) {
+        self.held.push_back(d);
+        self.release();
+    }
+
+    fn show_done(&mut self, d: Done) {
         let output: Vec<String> = d.output.iter().map(|l| last_piece(l)).collect();
         if d.op == Op::Remove && d.can_force && d.id.is_some() {
             let first = output.first().cloned().unwrap_or_default();
             let text = format!("{first}\nRemove it anyway and drop the branch?");
             let then = Then::Remove(d.id.unwrap_or(0), true);
-            self.overlay = Overlay::Confirm { text, then };
+            self.overlay = Overlay::Confirm { text, then, armed: false };
             return;
         }
         let shown: Vec<&String> = output.iter().filter(|l| !l.trim().is_empty()).collect();

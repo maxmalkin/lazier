@@ -94,6 +94,7 @@ fn session(
         }
         if dirty {
             marks = draw(terminal, &mut model)?;
+            model.arm();
         }
         let msg = match marks.next(now) {
             None => rx.recv()?,
