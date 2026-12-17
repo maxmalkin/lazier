@@ -98,10 +98,18 @@ one you see what it changed, its diff, and which files clash with another
 worktree or with the base branch. The mouse works too: click a panel or a row,
 and scroll with the wheel.
 
+The grid shows up to six worktrees side by side, each with its state, its
+changed files, and its live diff. Mark the worktrees you want with `space`,
+then press `g`. With no marks it shows all of them, the ones that need you
+first. When an agent has its hook installed, its tile follows the file that the
+agent edits, until you pick one with `J` and `K`.
+
 | Key | Does |
 |-----|------|
 | `j` `k` | Move between worktrees |
 | `enter` | Focus: one worktree in detail |
+| `g` | Grid: worktrees side by side |
+| `space` | Mark a worktree for the grid, `esc` clears the marks |
 | `L` | Land screen: land finished branches in order |
 | `a` | Agents screen: how each agent reports, and the hook status |
 | `J` `K` | Pick a file |
