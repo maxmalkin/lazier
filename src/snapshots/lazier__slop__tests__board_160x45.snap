@@ -2,7 +2,7 @@
 source: src/slop/tests.rs
 expression: t.backend()
 ---
-" lazier · slop  /work/lazier  base main@5444296  6 agents  3 need you  6 clashes                                                                                "
+" lazier · slop  /work/lazier  base main@5444296  6 agents  3 need you  6 clashes  sort: needs you first                                                         "
 "┌[1]─Agents────────────────────────────────────────────────────┐┌[2]─Activity─slop-board───────────────────────┐┌[3]─Changes vs main───────────────────────────┐"
 "│● WAITING S slop-board  claude · hook                       2m││  2m ● needs approval: Bash(cargo test -… hook││A src/ui/board.rs                      +201 −0│"
 "│  needs approval: Bash(cargo test --locked)                   ││  2m ✎ Bash cargo clippy --all-targets    hook││M src/app.rs  +146 −40 ▲ also merge-tree-check│"

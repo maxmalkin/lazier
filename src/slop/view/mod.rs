@@ -97,11 +97,17 @@ fn board_header(m: &Model, room: usize) -> Vec<Span<'static>> {
         v.push(sep());
         v.push(fg("no watch", Color::Red));
     }
+    let path = home_path(&m.root);
+    let sort = vec![sep(), dim("sort: needs you first")];
+    let with_sort = room.saturating_sub(common::width_of(&v) + common::width_of(&sort) + 2);
+    if with_sort >= path.chars().count() {
+        v.extend(sort);
+    }
     let left = room.saturating_sub(common::width_of(&v) + 2);
     if left < 4 {
         return v;
     }
-    let mut out = vec![Span::raw(cut_middle(&home_path(&m.root), left)), sep()];
+    let mut out = vec![Span::raw(cut_middle(&path, left)), sep()];
     out.extend(v);
     out
 }

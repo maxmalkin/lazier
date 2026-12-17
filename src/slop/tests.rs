@@ -1369,3 +1369,32 @@ fn the_header_says_one_agent_for_one() {
     let head = screen_text(&mut m, 160, 45).lines().next().unwrap().to_string();
     assert!(head.contains("1 agent ") && !head.contains("1 agents"), "{head}");
 }
+
+#[test]
+fn the_waiting_banner_offers_the_terminal_only_when_t_can_work() {
+    for (w, h) in [(160, 45), (80, 24)] {
+        let mut m = sample();
+        m.env.in_tmux = true;
+        open_focus(&mut m, 2, w, h);
+        let text = screen_text(&mut m, w, h);
+        assert!(text.contains("Go to its terminal: t"), "{w}x{h}\n{text}");
+        let mut m = sample();
+        open_focus(&mut m, 2, w, h);
+        assert!(!screen_text(&mut m, w, h).contains("Go to its terminal"));
+        let mut m = sample();
+        m.env.in_tmux = true;
+        open_focus(&mut m, 5, w, h);
+        m.row_mut(5).unwrap().log.pane = None;
+        assert!(!screen_text(&mut m, w, h).contains("Go to its terminal"));
+    }
+}
+
+#[test]
+fn the_board_header_names_its_sort_when_it_fits() {
+    let mut m = sample();
+    let wide = screen_text(&mut m, 160, 45);
+    assert!(wide.lines().next().unwrap().contains("sort: needs you first"));
+    let small = screen_text(&mut m, 80, 24);
+    assert!(!small.lines().next().unwrap().contains("sort:"));
+    assert!(small.lines().next().unwrap().contains("6 clashes"));
+}
