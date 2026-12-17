@@ -188,6 +188,7 @@ fn row_file(name: &str) -> bool {
 
 fn inside(name: &str, rest: &[&str]) -> Option<GitKey> {
     match rest {
+        ["lazier"] => Some(GitKey::Agent(name.to_string())),
         ["lazier", file, ..] if *file == "agent.jsonl" || *file == "agent.jsonl.1" => {
             Some(GitKey::Agent(name.to_string()))
         }
