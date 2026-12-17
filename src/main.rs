@@ -180,7 +180,7 @@ fn print_install(agent: &str, path: &std::path::Path, outcome: install::Outcome)
             events.iter().for_each(|e| println!("added {e}"));
             updated.iter().for_each(|u| println!("{u}"));
         }
-        install::Outcome::Already {} => println!("already installed"),
+        install::Outcome::Already => println!("already installed"),
     }
     println!("settings: {}", path.display());
     if let Some(note) = install::after_note(agent) {

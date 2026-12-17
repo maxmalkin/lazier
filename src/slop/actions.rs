@@ -169,9 +169,7 @@ impl Model {
                 let text = installed_text(h.agent, events.len(), updated.len(), &path);
                 self.say(true, text)
             }
-            Ok(Outcome::Already { .. }) => {
-                self.say(true, format!("{}: the hooks are in place", h.agent))
-            }
+            Ok(Outcome::Already) => self.say(true, format!("{}: the hooks are in place", h.agent)),
             Err(e) => self.say(false, format!("{}: {e}", h.agent)),
         }
         self.refresh_hooks();

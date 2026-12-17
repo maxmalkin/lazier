@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Added { events: Vec<&'static str>, updated: Vec<String> },
-    Already {},
+    Already,
 }
 
 struct Edit {
@@ -398,7 +398,7 @@ pub fn install(agent: &str, path: &Path, command: &str) -> Result<Outcome, Strin
         let old_text = old.as_deref().unwrap_or("");
         let Plan { edits, added, updated } = plan(old_text, agent, command)?;
         if edits.is_empty() {
-            return Ok(Outcome::Already {});
+            return Ok(Outcome::Already);
         }
         let lines = updated.into_iter().map(|(_, line)| line).collect();
         (apply(old_text, edits), added, lines)
@@ -435,7 +435,7 @@ mod tests {
     fn events_of(outcome: &Outcome) -> Vec<&'static str> {
         match outcome {
             Outcome::Added { events, .. } => events.clone(),
-            Outcome::Already {} => Vec::new(),
+            Outcome::Already => Vec::new(),
         }
     }
 
@@ -476,7 +476,7 @@ mod tests {
         install("claude", &path, CMD).unwrap();
         let after_first = fs::read(&path).unwrap();
         let out = install("claude", &path, CMD).unwrap();
-        assert_eq!(out, Outcome::Already {});
+        assert_eq!(out, Outcome::Already);
         assert_eq!(fs::read(&path).unwrap(), after_first);
     }
 
@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(commands_in(&new, "Stop"), vec!["other stop", CMD]);
         check_all_events("claude", &new, CMD);
         let again = install("claude", &path, CMD).unwrap();
-        assert_eq!(again, Outcome::Already {});
+        assert_eq!(again, Outcome::Already);
     }
 
     #[test]
@@ -564,7 +564,7 @@ mod tests {
             install("claude", &path, CMD).unwrap();
             let new = fs::read_to_string(&path).unwrap();
             check_all_events("claude", &new, CMD);
-            assert_eq!(install("claude", &path, CMD).unwrap(), Outcome::Already {}, "{old:?}");
+            assert_eq!(install("claude", &path, CMD).unwrap(), Outcome::Already, "{old:?}");
         }
     }
 
@@ -603,7 +603,7 @@ mod tests {
         let command = "'/opt/bin/lz' hook claude";
         let path = file_with("renamed", "{}");
         install("claude", &path, command).unwrap();
-        assert_eq!(install("claude", &path, command).unwrap(), Outcome::Already {});
+        assert_eq!(install("claude", &path, command).unwrap(), Outcome::Already);
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(count_hooks(&text, "claude"), hook_events("claude").len());
         for event in hook_events("claude") {
@@ -632,7 +632,7 @@ mod tests {
         assert!(new.starts_with("{\n  \"keep\": 1.50,\n  \"hooks\": {\n    \"Stop\": ["));
         assert_eq!(count_hooks(&new, "claude"), hook_events("claude").len());
         assert_eq!(fs::read_to_string(sibling(&path, ".lazier-bak")).unwrap(), old);
-        assert_eq!(install("claude", &path, CMD).unwrap(), Outcome::Already {});
+        assert_eq!(install("claude", &path, CMD).unwrap(), Outcome::Already);
         assert_eq!(fs::read_to_string(&path).unwrap(), new);
     }
 
@@ -674,7 +674,7 @@ mod tests {
             let text = fs::read_to_string(&path).unwrap();
             check_all_events(agent, &text, &new_cmd);
             assert!(!text.contains("/old/lazier"));
-            assert_eq!(install(agent, &path, &new_cmd).unwrap(), Outcome::Already {});
+            assert_eq!(install(agent, &path, &new_cmd).unwrap(), Outcome::Already);
         }
     }
 
