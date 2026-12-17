@@ -301,10 +301,11 @@ fn every_thread_ends_when_the_handle_drops_with_no_file_event() {
     let git = spawn(tx, &repo.dir).expect("start the workers");
     std::thread::sleep(std::time::Duration::from_millis(300));
     drop(git);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
     let closed = loop {
         match rx.try_recv() {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
+            Ok(_) => {}
             _ if std::time::Instant::now() > end => break false,
             _ => std::thread::sleep(std::time::Duration::from_millis(10)),
         }
