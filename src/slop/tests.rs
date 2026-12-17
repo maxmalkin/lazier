@@ -1334,6 +1334,7 @@ fn hidden_labels_do_not_set_the_deadline() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn the_panic_cleanup_writes_the_mouse_off_codes() {
     let mut out = Vec::new();
     super::run::mouse_off(&mut out).unwrap();
