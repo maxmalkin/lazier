@@ -293,3 +293,21 @@ fn a_closed_worktree_sends_nothing() {
     repo.write("two.txt", "2\n");
     assert!(!dirty_arrives(&rx, std::time::Duration::from_secs(2)));
 }
+
+#[test]
+fn every_thread_ends_when_the_handle_drops_with_no_file_event() {
+    let repo = Repo::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let git = spawn(tx, &repo.dir).expect("start the workers");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    drop(git);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let closed = loop {
+        match rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
+            _ if std::time::Instant::now() > end => break false,
+            _ => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    };
+    assert!(closed, "a thread still holds the sender");
+}

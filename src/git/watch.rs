@@ -17,15 +17,16 @@ fn interesting(path: &Path) -> bool {
     name == "HEAD" || name == "index" || path.components().any(|c| c.as_os_str() == "refs")
 }
 
-pub fn spawn(git_dir: PathBuf, tx: Out) {
+pub fn spawn(git_dir: PathBuf, tx: Out) -> Stopper {
+    let (wtx, wrx) = std::sync::mpsc::channel::<bool>();
+    let stopper = wtx.clone();
     std::thread::spawn(move || {
-        let (wtx, wrx) = std::sync::mpsc::channel();
         let Ok(mut watcher) =
             notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 if let Ok(ev) = res
                     && ev.paths.iter().any(|p| interesting(p))
                 {
-                    let _ = wtx.send(());
+                    let _ = wtx.send(true);
                 }
             })
         else {
@@ -35,13 +36,19 @@ pub fn spawn(git_dir: PathBuf, tx: Out) {
             return;
         }
         // Collect event bursts. Send one refresh for each burst.
-        while wrx.recv().is_ok() {
-            while wrx.recv_timeout(Duration::from_millis(200)).is_ok() {}
-            if tx.send(Msg::Refresh).is_err() {
+        while wrx.recv() == Ok(true) {
+            let mut stop = false;
+            while let Ok(more) = wrx.recv_timeout(Duration::from_millis(200)) {
+                stop |= !more;
+            }
+            if stop || tx.send(Msg::Refresh).is_err() {
                 break;
             }
         }
     });
+    Stopper(Box::new(move || {
+        let _ = stopper.send(false);
+    }))
 }
 
 /// The most paths to carry in one message. Past this it is cheaper to look
@@ -54,25 +61,26 @@ const MAX_PATHS: usize = 300;
 ///
 /// The watch may fail, and events may be lost when many files change at
 /// once. Both cases send `None`, which asks for a full scan.
-pub fn spawn_worktree(root: PathBuf, tx: Out) {
+pub fn spawn_worktree(root: PathBuf, tx: Out) -> Stopper {
+    let (wtx, wrx) = std::sync::mpsc::channel::<Note>();
+    let stopper = wtx.clone();
     std::thread::spawn(move || {
-        let (wtx, wrx) = std::sync::mpsc::channel::<Option<PathBuf>>();
         let Ok(mut watcher) =
             notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 match res {
                     Ok(ev) => {
                         // The watcher lost events, thus what changed is unknown.
                         if matches!(ev.kind, notify::EventKind::Other) {
-                            let _ = wtx.send(None);
+                            let _ = wtx.send(Note::Unknown);
                             return;
                         }
                         for p in ev.paths {
-                            let _ = wtx.send(Some(p));
+                            let _ = wtx.send(Note::Path(p));
                         }
                     }
                     // An error leaves the truth unknown, thus ask for a full scan.
                     Err(_) => {
-                        let _ = wtx.send(None);
+                        let _ = wtx.send(Note::Unknown);
                     }
                 }
             })
@@ -86,16 +94,20 @@ pub fn spawn_worktree(root: PathBuf, tx: Out) {
         }
         while let Ok(first) = wrx.recv() {
             let mut paths = Vec::new();
-            let mut unknown = first.is_none();
-            if let Some(p) = first {
-                paths.push(p);
-            }
+            let mut unknown = false;
+            let mut stop = false;
+            let mut take = |note: Note| match note {
+                Note::Path(p) => paths.push(p),
+                Note::Unknown => unknown = true,
+                Note::Stop => stop = true,
+            };
+            take(first);
             // Collect the burst that follows one save in an editor.
             while let Ok(next) = wrx.recv_timeout(Duration::from_millis(150)) {
-                match next {
-                    Some(p) => paths.push(p),
-                    None => unknown = true,
-                }
+                take(next);
+            }
+            if stop {
+                return;
             }
             let names = (!unknown).then(|| relative_names(&root, paths)).flatten();
             if tx.send(Msg::Dirty(names)).is_err() {
@@ -103,6 +115,9 @@ pub fn spawn_worktree(root: PathBuf, tx: Out) {
             }
         }
     });
+    Stopper(Box::new(move || {
+        let _ = stopper.send(Note::Stop);
+    }))
 }
 
 /// Turn the paths into names under the root. None means the set is not

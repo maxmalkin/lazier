@@ -266,11 +266,13 @@ pub struct Git {
     pub root: PathBuf,
     pub git_dir: PathBuf,
     alive: Arc<AtomicBool>,
+    watchers: [watch::Stopper; 2],
 }
 
 impl Drop for Git {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Release);
+        self.watchers.iter().for_each(watch::Stopper::stop);
     }
 }
 
@@ -338,8 +340,10 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
     let (repo, ev, log_root) = (shared.clone(), out.clone(), root.clone());
     std::thread::spawn(move || read::log_thread(repo, log_root, log_rx, ev));
     spawn_auto_fetch(root.clone(), out.clone());
-    watch::spawn(git_dir.clone(), out.clone());
-    watch::spawn_worktree(root.clone(), out.clone());
+    let watchers = [
+        watch::spawn(git_dir.clone(), out.clone()),
+        watch::spawn_worktree(root.clone(), out.clone()),
+    ];
 
     let worker_root = root.clone();
     let scanning = Arc::new(AtomicBool::new(false));
@@ -502,7 +506,7 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
         }
     });
 
-    Ok(Git { tx, log_tx, root, git_dir, alive })
+    Ok(Git { tx, log_tx, root, git_dir, alive, watchers })
 }
 
 /// How long to wait between one quiet fetch and the next. LAZIER_FETCH_SECS
