@@ -46,4 +46,4 @@ expression: t.backend()
 "│S×W      src/event.rs                                         ││                                                                                              │"
 "│W×I      src/git/watch.rs                                     ││                                                                                              │"
 "└──────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘"
-"Focus: <enter> | Land screen: L | Agents: a | Land: l | Rebase: r | New: n | Remove: d | File: J/K | Keys: ? | Quit: q                                          "
+"Focus: <enter> | Grid: g | Land screen: L | Agents: a | Land: l | Rebase: r | New: n | Remove: d | File: J/K | Mark: space | Keys: ? | Quit: q                  "

@@ -114,6 +114,7 @@ impl Model {
     }
 
     pub fn go_focus(&mut self, id: RowId) {
+        self.grid.back = self.screen == Screen::Grid;
         self.screen = Screen::Focus(id);
         self.focus = 4;
         self.lower = 0;

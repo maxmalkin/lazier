@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 
 use super::agent_log::{AgentLog, Kind};
 use super::cache::Cache;
+use super::grid::Grid;
 use super::lines::{conflict_lines, parse_diff};
 use super::time::{SEEN_SECS, STUCK_SECS};
 use crate::agent::{self, Event};
@@ -32,6 +33,7 @@ pub struct AgentRead {
 pub enum Screen {
     Board,
     Focus(RowId),
+    Grid,
     Land,
     Agents,
 }
@@ -244,6 +246,7 @@ pub struct Model {
     pub lower: u8,
     pub file: Option<String>,
     pub scroll: [usize; 8],
+    pub grid: Grid,
     pub land_queue: Vec<RowId>,
     pub land_cur: usize,
     pub agents_cur: usize,
@@ -306,6 +309,7 @@ impl Model {
             lower: 5,
             file: None,
             scroll: [0; 8],
+            grid: Grid::default(),
             land_queue: Vec::new(),
             land_cur: 0,
             agents_cur: 0,
@@ -351,6 +355,7 @@ impl Model {
         match self.screen {
             Screen::Board => self.row(self.selected).map(Row::id),
             Screen::Focus(id) => self.row(id).map(Row::id),
+            Screen::Grid => self.grid_current(),
             Screen::Land => self.queue().get(self.land_cur).copied(),
             Screen::Agents => self.sorted().nth(self.agents_cur).map(Row::id),
         }
@@ -466,7 +471,11 @@ impl Model {
     fn apply_diff(&mut self, r: DiffReply) {
         let split = self.split_lines(&r);
         let view = DiffView { vs_base: parse_diff(&r.vs_base), split };
-        self.diff.fill(r.seq, view);
+        if self.diff.asking(r.seq).is_some() {
+            self.diff.fill(r.seq, view);
+        } else {
+            self.grid.fill(r.seq, view);
+        }
     }
 
     fn split_lines(&self, r: &DiffReply) -> Vec<Line<'static>> {
@@ -557,6 +566,7 @@ impl Model {
             self.want_read(id);
         }
         self.resort();
+        self.grid_rows_changed();
     }
 
     fn remap_ids(&mut self, remap: &HashMap<RowId, RowId>) {
@@ -567,6 +577,7 @@ impl Model {
             self.screen = map(id).map_or(Screen::Board, Screen::Focus);
         }
         self.land_queue = self.land_queue.iter().filter_map(|id| map(*id)).collect();
+        self.grid.remap(map);
         self.overlaps.retain(|o| remap.contains_key(&o.a) && remap.contains_key(&o.b));
         for o in &mut self.overlaps {
             (o.a, o.b) = (map(o.a).unwrap_or(o.a), map(o.b).unwrap_or(o.b));
@@ -578,6 +589,7 @@ impl Model {
 
     pub fn clear_caches(&mut self) {
         self.diff.clear();
+        self.grid.clear_diffs();
         self.conflict.clear();
         self.brief.clear();
         self.commits.clear();
@@ -685,6 +697,9 @@ impl Model {
     }
 
     pub fn sync(&mut self) {
+        if self.screen == Screen::Grid {
+            return self.sync_grid();
+        }
         let Some(id) = self.current() else { return };
         let Some(row) = self.row(id) else { return };
         let rev = row.rev;
@@ -700,7 +715,7 @@ impl Model {
                 self.sync_conflict(id, rev, conflict);
                 self.sync_brief(id, rev);
             }
-            Screen::Agents => {}
+            Screen::Agents | Screen::Grid => {}
         }
     }
 
