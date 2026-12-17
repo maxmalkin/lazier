@@ -40,6 +40,7 @@ pub struct Args {
 enum Cmd {
     Open(Args),
     Help,
+    Ignore,
     Hook(String),
     HookInstall { agent: String, file: Option<String> },
     Report { agent: String, state: State, msg: Option<String> },
@@ -100,10 +101,9 @@ fn check_agent(agent: &str) -> Result<String, String> {
 
 fn parse_hook(rest: &[String]) -> Result<Cmd, String> {
     match rest {
-        [] => Err("hook needs an agent".to_string()),
         [first, tail @ ..] if first == "install" => parse_install(tail),
-        [name] => Ok(Cmd::Hook(check_agent(name)?)),
-        _ => Err("hook takes one agent".to_string()),
+        [name] if agent::AGENTS.contains(&name.as_str()) => Ok(Cmd::Hook(name.clone())),
+        _ => Ok(Cmd::Ignore),
     }
 }
 
@@ -212,6 +212,7 @@ fn run_command(cmd: Cmd) -> anyhow::Result<ExitCode> {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
+        Cmd::Ignore => ExitCode::SUCCESS,
         Cmd::Hook(name) => {
             std::panic::set_hook(Box::new(|_| {}));
             let _ = std::panic::catch_unwind(|| agent::hook(&name));
@@ -308,21 +309,33 @@ mod tests {
     }
 
     #[test]
-    fn bad_hook_commands_are_errors() {
-        let bad: [&[&str]; 7] = [
-            &["hook"],
-            &["hook", "nobody"],
-            &["hook", "claude", "extra"],
+    fn bad_hook_install_commands_are_errors() {
+        let bad: [&[&str]; 5] = [
             &["hook", "install"],
             &["hook", "install", "nobody"],
             &["hook", "install", "claude", "--file"],
             &["hook", "install", "claude", "x"],
+            &["hook", "install", "claude", "--file", "a", "b"],
         ];
         for args in bad {
             assert!(p(args).is_err(), "{args:?}");
         }
         let err = p(&["hook", "install", "nobody"]).unwrap_err();
         assert!(err.contains("claude, codex, gemini"), "{err}");
+    }
+
+    #[test]
+    fn a_bad_hook_call_is_ignored_and_never_an_error() {
+        let odd: [&[&str]; 5] = [
+            &["hook"],
+            &["hook", "nobody"],
+            &["hook", "claude", "extra"],
+            &["hook", "Claude"],
+            &["hook", "--x"],
+        ];
+        for args in odd {
+            assert_eq!(p(args), Ok(Cmd::Ignore), "{args:?}");
+        }
     }
 
     #[test]
