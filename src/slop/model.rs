@@ -475,6 +475,9 @@ impl Model {
 
     fn after_rows(&mut self) {
         let reread = std::mem::take(&mut self.reread);
+        if reread {
+            self.clear_caches();
+        }
         let ids: Vec<RowId> = self
             .rows
             .iter()

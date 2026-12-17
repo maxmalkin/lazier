@@ -894,3 +894,27 @@ fn control_and_alt_keys_do_not_answer_or_type() {
     m.update(Msg::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)));
     assert!(matches!(&m.overlay, Overlay::Input { buf, .. } if buf.is_empty()));
 }
+
+#[test]
+fn commits_come_back_after_the_engine_restarts() {
+    use crate::git::slop::SlopMsg;
+    let mut m = sample();
+    key(&mut m, 'L');
+    code(&mut m, KeyCode::Esc);
+    m.select_row(2);
+    m.sync();
+    m.out.clear();
+    m.engine_restarted();
+    m.sync();
+    m.out.clear();
+    let metas = (1..=7).map(|i| meta(i, &name_of(i), &name_of(i), i == 1)).collect();
+    m.update(Msg::Slop(SlopMsg::Rows(metas)));
+    settle(&mut m);
+    assert!(m.commits_of(2).is_some_and(|c| !c.is_empty()));
+}
+
+fn name_of(i: u32) -> String {
+    let names = ["lazier", "slop-board", "merge-tree-check", "docs-slop", "watcher-ids"];
+    let more = ["inotify-fallback", "bench-worktrees"];
+    names.iter().chain(more.iter()).nth(i as usize - 1).unwrap().to_string()
+}
