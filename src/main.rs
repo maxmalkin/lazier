@@ -197,6 +197,10 @@ fn open(args: &Args) -> anyhow::Result<ExitCode> {
         std::env::set_current_dir(dir)?;
     }
     if args.mode == Mode::Slop {
+        if !slop::git_found() {
+            eprintln!("lazier: git was not found in PATH");
+            return Ok(ExitCode::from(1));
+        }
         ratatui::run(|terminal| slop::run(terminal, args.base.as_deref()))?;
         return Ok(ExitCode::SUCCESS);
     }

@@ -49,6 +49,16 @@ pub fn wait_for(secs: u64, sub_ms: u64) -> Duration {
     Duration::from_millis((secs * 1000).saturating_sub(sub_ms) + 15)
 }
 
+pub fn git_found() -> bool {
+    std::process::Command::new("git")
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 pub fn run(terminal: &mut DefaultTerminal, base: Option<&str>) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     let cwd = std::env::current_dir()?;

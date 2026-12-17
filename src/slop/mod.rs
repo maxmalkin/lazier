@@ -16,4 +16,4 @@ mod time;
 mod view;
 
 pub use model::AgentRead;
-pub use run::run;
+pub use run::{git_found, run};

@@ -918,3 +918,8 @@ fn name_of(i: u32) -> String {
     let more = ["inotify-fallback", "bench-worktrees"];
     names.iter().chain(more.iter()).nth(i as usize - 1).unwrap().to_string()
 }
+
+#[test]
+fn git_is_found_on_this_machine() {
+    assert!(super::git_found());
+}
