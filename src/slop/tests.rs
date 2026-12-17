@@ -1014,3 +1014,32 @@ fn j_on_the_hook_pane_scrolls_to_the_agent_and_the_wheel_scrolls() {
     mouse(&mut m, MouseEventKind::ScrollUp, r.x + 3, r.y + 2);
     assert!(m.scroll[5] <= before);
 }
+
+fn screen_text(m: &mut Model, w: u16, h: u16) -> String {
+    settle(m);
+    draw(m, w, h).backend().to_string()
+}
+
+fn gone_model() -> Model {
+    let mut m = sample();
+    m.row_mut(6).unwrap().meta.prunable = true;
+    m.row_mut(6).unwrap().summary = None;
+    m
+}
+
+#[test]
+fn a_row_with_no_folder_says_so_on_the_board_and_in_focus() {
+    let mut m = gone_model();
+    let board = screen_text(&mut m, 160, 45);
+    assert!(board.contains("folder missing"), "{board}");
+    m.select_row(6);
+    let board = screen_text(&mut m, 160, 45);
+    assert!(board.contains("folder missing: run git worktree prune"));
+    assert!(!board.contains("no changes against the base"));
+    code(&mut m, KeyCode::Enter);
+    let focus = screen_text(&mut m, 160, 45);
+    assert!(focus.contains("folder missing: run git worktree prune"));
+    assert!(!focus.contains("no changes against the base"));
+    let small = screen_text(&mut m, 80, 24);
+    assert!(small.contains("folder missing"));
+}

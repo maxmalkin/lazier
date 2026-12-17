@@ -152,7 +152,12 @@ pub fn file_noun(n: usize) -> String {
     if n == 1 { "1 file".to_string() } else { format!("{n} files") }
 }
 
+pub const GONE: &str = "folder missing: run git worktree prune";
+
 pub fn note_of(m: &Model, r: &Row) -> String {
+    if r.meta.prunable {
+        return GONE.to_string();
+    }
     let Some(s) = &r.summary else { return "loading…".to_string() };
     let mut parts = vec![format!("{}...{}", m.base.name, r.name())];
     match (s.ahead > 0, s.dirty) {

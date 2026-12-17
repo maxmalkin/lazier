@@ -45,6 +45,9 @@ fn agents(frame: &mut Frame, p: Pane, m: &Model, marks: &Marks, on: bool, rowh: 
 }
 
 pub fn stats(r: &Row, rowh: u16) -> Vec<Span<'static>> {
+    if r.meta.prunable {
+        return vec![fg("folder missing", Color::Red)];
+    }
     let Some(s) = &r.summary else { return vec![dim("…")] };
     let mut v = Vec::new();
     if rowh > 1 {
@@ -148,6 +151,10 @@ fn changes(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
 pub fn diff_lines(m: &Model, id: RowId, split: bool) -> Vec<Line<'static>> {
     let Some(r) = m.row(id) else { return Vec::new() };
     let mut out = vec![Line::from(dim(data::note_of(m, r)))];
+    if r.meta.prunable {
+        out.push(Line::from(fg(data::GONE, Color::Red)));
+        return out;
+    }
     let Some(path) = m.picked_file(id) else {
         out.push(Line::from(dim("no changes against the base")));
         return out;

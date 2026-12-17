@@ -48,7 +48,10 @@ pub fn header(m: &Model, id: RowId) -> Vec<Span<'static>> {
         dim(" · base "),
         fg(super::base_text(m), Color::Magenta),
     ];
-    if let Some(s) = &r.summary {
+    if r.meta.prunable {
+        v.push(sep());
+        v.push(fg("folder missing", Color::Red));
+    } else if let Some(s) = &r.summary {
         v.push(sep());
         v.push(dim(format!("↑{} ↓{}", s.ahead, s.behind)));
     }
@@ -199,6 +202,9 @@ fn files(frame: &mut Frame, p: Pane, m: &Model, r: &Row, on: bool) {
 
 pub fn diff_lines(m: &Model, id: RowId) -> Vec<Line<'static>> {
     let Some(r) = m.row(id) else { return Vec::new() };
+    if r.meta.prunable {
+        return vec![Line::from(fg(data::GONE, Color::Red))];
+    }
     let Some(path) = m.picked_file(id) else {
         return vec![Line::from(dim("no changes against the base"))];
     };
