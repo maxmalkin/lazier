@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::agent::hook_events;
 use crate::json::{Json, Kind, Node};
 use std::fs;

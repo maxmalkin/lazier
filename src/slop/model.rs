@@ -212,7 +212,6 @@ pub struct HookStatus {
 
 pub struct Model {
     pub root: PathBuf,
-    pub name: String,
     pub base: BaseInfo,
     pub rows: Vec<Row>,
     pub order: Vec<usize>,
@@ -269,10 +268,9 @@ fn land_rank(kind: Kind) -> u8 {
 }
 
 impl Model {
-    pub fn new(root: PathBuf, name: String, base: BaseInfo, env: Env) -> Model {
+    pub fn new(root: PathBuf, base: BaseInfo, env: Env) -> Model {
         Model {
             root,
-            name,
             base,
             rows: Vec::new(),
             order: Vec::new(),

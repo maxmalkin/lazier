@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::fmt;
 
 const MAX_DEPTH: usize = 64;
@@ -57,6 +55,7 @@ impl Json {
         (n.abs() < 9.0e15 && n.fract() == 0.0).then_some(n as i64)
     }
 
+    #[cfg(test)]
     pub fn as_array(&self) -> Option<&[Json]> {
         match self {
             Json::Arr(a) => Some(a),

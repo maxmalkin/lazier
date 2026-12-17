@@ -203,10 +203,6 @@ pub fn age(marks: &Marks, t: u64, now: u64) -> String {
     age_of(t, now)
 }
 
-pub fn first_line(text: &str) -> String {
-    text.lines().next().unwrap_or("").trim().to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

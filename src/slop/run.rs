@@ -74,7 +74,7 @@ fn session(
     pause: &Arc<AtomicBool>,
 ) -> Result<()> {
     let info = engine.info().clone();
-    let mut model = Model::new(info.root, info.name, info.base, Env::real());
+    let mut model = Model::new(info.root, info.base, Env::real());
     let mut live = Live { engine: Some(engine), reader: spawn_reader(tx.clone()) };
     let mut marks = Marks::default();
     let mut dirty = true;

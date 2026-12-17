@@ -283,7 +283,7 @@ fn a_bell_rings_once_when_a_row_starts_to_wait() {
 fn the_first_load_does_not_ring() {
     use crate::agent::State;
     let base = m_base();
-    let mut m = Model::new("/work/x".into(), "x".into(), base, env(false));
+    let mut m = Model::new("/work/x".into(), base, env(false));
     m.update(Msg::Slop(crate::git::slop::SlopMsg::Rows(vec![meta(1, "x", "x", true)])));
     m.take_events(1, vec![ev(5, Some(State::Waiting), "claude", "hook", "ask")]);
     assert!(!m.bell);
@@ -783,4 +783,42 @@ fn a_click_on_the_small_screen_list_selects() {
     click(&mut m, list.x + 5, list.y + 3);
     assert_eq!(m.focus, 1);
     assert!(m.pinned);
+}
+
+#[test]
+fn the_loop_wakes_for_the_next_visible_change_only() {
+    let mut m = sample();
+    let marks = marks_of(&mut m, 160, 45);
+    let wait = marks.next(NOW).unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    let again = marks.next(NOW + wait).unwrap();
+    assert!(again >= 1);
+}
+
+#[test]
+fn a_screen_without_ages_or_sparklines_has_no_deadline() {
+    let mut m = sample();
+    m.rows.clear();
+    m.order.clear();
+    m.overlay = Overlay::Help(0);
+    m.screen = Screen::Agents;
+    let marks = marks_of(&mut m, 80, 24);
+    assert_eq!(marks.next(NOW), None);
+}
+
+#[test]
+fn no_size_makes_the_screens_panic() {
+    for (w, h) in [(0, 0), (1, 1), (3, 2), (20, 5), (40, 10), (80, 12)] {
+        for screen in [Screen::Board, Screen::Focus(2), Screen::Land, Screen::Agents] {
+            let mut m = sample();
+            m.screen = screen;
+            m.area = ratatui::layout::Rect::new(0, 0, w, h);
+            let _ = marks_of(&mut m, w, h);
+            for c in "jkJKlLrRtbyi?0123456\t".chars() {
+                key(&mut m, c);
+                let _ = marks_of(&mut m, w, h);
+                m.overlay = Overlay::None;
+            }
+        }
+    }
 }

@@ -116,7 +116,7 @@ fn feed(m: &mut Model, id: RowId, events: Vec<Event>) {
 
 pub fn sample() -> Model {
     let base = BaseInfo { name: "main".into(), id: "5444296aa".into(), short: "5444296".into() };
-    let mut m = Model::new(PathBuf::from("/work/lazier"), "lazier".into(), base, env(false));
+    let mut m = Model::new(PathBuf::from("/work/lazier"), base, env(false));
     m.now = NOW;
     m.area = Rect::new(0, 0, 160, 45);
     let metas = vec![

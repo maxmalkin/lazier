@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use crate::json::Json;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -246,6 +244,7 @@ pub fn find_repo(cwd: &Path) -> Option<Repo> {
         .find_map(|dir| git_dir_at(dir).map(|git_dir| Repo { root: dir.to_path_buf(), git_dir }))
 }
 
+#[cfg(test)]
 pub fn git_dir_of(cwd: &Path) -> Option<PathBuf> {
     find_repo(cwd).map(|r| r.git_dir)
 }
