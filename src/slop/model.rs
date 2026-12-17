@@ -675,7 +675,7 @@ impl Model {
         match self.screen {
             Screen::Board | Screen::Focus(_) => {
                 let split = matches!(self.screen, Screen::Focus(_));
-                self.sync_commits(id, head);
+                self.sync_commits(id, rev, head);
                 self.sync_diff(id, rev, split);
             }
             Screen::Land => {
@@ -686,9 +686,9 @@ impl Model {
         }
     }
 
-    fn sync_commits(&mut self, id: RowId, head: Option<String>) {
+    fn sync_commits(&mut self, id: RowId, rev: u64, head: Option<String>) {
         let Some(head) = head else { return };
-        if self.commits.need(&(id, head), 0, &mut self.seq).is_some() {
+        if self.commits.need(&(id, head), rev, &mut self.seq).is_some() {
             self.push(Request::Commits(id));
         }
     }

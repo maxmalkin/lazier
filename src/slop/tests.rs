@@ -909,6 +909,11 @@ fn commits_come_back_after_the_engine_restarts() {
     m.out.clear();
     let metas = (1..=7).map(|i| meta(i, &name_of(i), &name_of(i), i == 1)).collect();
     m.update(Msg::Slop(SlopMsg::Rows(metas)));
+    m.out.clear();
+    m.sync();
+    assert!(m.out.is_empty());
+    let s = summary(2, "slop-board", 3, 0, vec![], crate::git::slop::Merge::Clean);
+    m.update(Msg::Slop(SlopMsg::Summary(Box::new(s))));
     settle(&mut m);
     assert!(m.commits_of(2).is_some_and(|c| !c.is_empty()));
 }
