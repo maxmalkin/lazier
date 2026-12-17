@@ -9,7 +9,7 @@ use super::rules::{inner_root, nested_roots, short};
 use super::types::*;
 use crate::event::{Msg, Out};
 use crate::git::read::{self, WtFact};
-use crate::git::watch::{self, GitEvent, GitKey, TreeEvent};
+use crate::git::watch::{self, GitEvent, GitKey, Stopper, TreeEvent};
 
 pub(super) struct Row {
     pub meta: RowMeta,
@@ -19,6 +19,7 @@ pub(super) struct Row {
     pub epoch: u64,
     pub cache: Option<Cache>,
     pub live: Arc<AtomicBool>,
+    pub stop: Option<Stopper>,
     pub summary: Option<Summary>,
     pub activity: u64,
     pub busy_cmd: bool,
@@ -68,6 +69,7 @@ pub(super) struct Shared {
     pub cv: Condvar,
     pub land: Mutex<()>,
     pub roots: RwLock<Vec<PathBuf>>,
+    pub common_stop: Mutex<Option<Stopper>>,
 }
 
 pub(super) struct Target {
@@ -173,6 +175,7 @@ impl State {
         for id in &recon.gone {
             if let Some(row) = self.rows.remove(id) {
                 row.live.store(false, Ordering::Release);
+                row.stop.iter().for_each(Stopper::stop);
             }
         }
         recon
@@ -188,6 +191,7 @@ fn new_row(meta: RowMeta) -> Row {
         epoch: 0,
         cache: None,
         live: Arc::new(AtomicBool::new(true)),
+        stop: None,
         summary: None,
         activity: 0,
         busy_cmd: false,
@@ -322,14 +326,14 @@ impl Shared {
         true
     }
 
-    fn watch_row(self: &Arc<Self>, id: RowId, path: PathBuf, live: Arc<AtomicBool>) {
+    fn watch_row(self: &Arc<Self>, id: RowId, path: PathBuf, live: Arc<AtomicBool>) -> Stopper {
         let (skip_shared, sink_shared) = (self.clone(), self.clone());
         let own = path.clone();
         let skip = move |p: &Path| {
             let roots = skip_shared.roots.read().unwrap_or_else(|e| e.into_inner());
             inner_root(&own, &roots, p)
         };
-        watch::spawn_row(path, skip, move |ev| sink_shared.tree_event(id, &live, ev));
+        watch::spawn_row(path, skip, move |ev| sink_shared.tree_event(id, &live, ev))
     }
 
     fn relist(self: &Arc<Self>, repo: &gix::Repository) {
@@ -361,8 +365,12 @@ impl Shared {
             return;
         }
         let live = self.lock().rows.get(&meta.id).map(|r| r.live.clone());
-        if let Some(live) = live {
-            self.watch_row(meta.id, meta.path.clone(), live);
+        if let Some(live) = live.filter(|_| self.alive()) {
+            let stopper = self.watch_row(meta.id, meta.path.clone(), live);
+            match self.lock().rows.get_mut(&meta.id) {
+                Some(row) if self.alive() => row.stop = Some(stopper),
+                _ => stopper.stop(),
+            }
         }
         self.mark(meta.id, Hint::Full);
     }
@@ -497,13 +505,15 @@ impl Engine {
             cv: Condvar::new(),
             land: Mutex::new(()),
             roots: RwLock::new(Vec::new()),
+            common_stop: Mutex::new(None),
         });
         for _ in 0..threads() {
             let shared = shared.clone();
             std::thread::spawn(move || worker(shared));
         }
         let sink = shared.clone();
-        watch::spawn_common(common, move |ev| sink.git_event(ev));
+        let stopper = watch::spawn_common(common, move |ev| sink.git_event(ev));
+        *shared.common_stop.lock().unwrap_or_else(|e| e.into_inner()) = Some(stopper);
         Ok(Engine { shared, info })
     }
 
@@ -531,8 +541,13 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.shared.lock().stop = true;
         self.shared.flag.store(false, Ordering::Release);
+        let mut st = self.shared.lock();
+        st.stop = true;
+        st.rows.values().filter_map(|r| r.stop.as_ref()).for_each(Stopper::stop);
+        drop(st);
+        let common = self.shared.common_stop.lock().unwrap_or_else(|e| e.into_inner());
+        common.iter().for_each(Stopper::stop);
         self.shared.cv.notify_all();
     }
 }

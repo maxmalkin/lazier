@@ -225,16 +225,25 @@ fn reads_only(ev: &notify::Event) -> bool {
     matches!(ev.kind, notify::EventKind::Access(_))
 }
 
-pub fn spawn_common(common: PathBuf, sink: impl Fn(GitEvent) -> bool + Send + 'static) {
+pub struct Stopper(Box<dyn Fn() + Send + Sync>);
+
+impl Stopper {
+    pub fn stop(&self) {
+        (self.0)();
+    }
+}
+
+pub fn spawn_common(common: PathBuf, sink: impl Fn(GitEvent) -> bool + Send + 'static) -> Stopper {
+    let (tx, rx) = std::sync::mpsc::channel::<Option<GitKey>>();
+    let stopper = tx.clone();
     std::thread::spawn(move || {
-        let (tx, rx) = std::sync::mpsc::channel::<GitKey>();
         let root = common.clone();
         let watcher = start_watch(&common, move |res| {
             if let Ok(ev) = res
                 && !reads_only(&ev)
             {
                 ev.paths.iter().filter_map(|p| classify(&root, p)).for_each(|k| {
-                    let _ = tx.send(k);
+                    let _ = tx.send(Some(k));
                 });
             }
         });
@@ -242,16 +251,29 @@ pub fn spawn_common(common: PathBuf, sink: impl Fn(GitEvent) -> bool + Send + 's
             sink(GitEvent::Failed);
             return;
         };
-        while let Ok(first) = rx.recv() {
+        while let Ok(Some(first)) = rx.recv() {
             let mut keys = HashSet::from([first]);
-            gather(&rx, QUIET, MAX_WAIT, |k| {
-                keys.insert(k);
+            let mut stop = false;
+            gather(&rx, QUIET, MAX_WAIT, |k| match k {
+                Some(k) => {
+                    keys.insert(k);
+                }
+                None => stop = true,
             });
-            if !sink(GitEvent::Keys(keys)) {
+            if stop || !sink(GitEvent::Keys(keys)) {
                 return;
             }
         }
     });
+    Stopper(Box::new(move || {
+        let _ = stopper.send(None);
+    }))
+}
+
+enum Note {
+    Path(PathBuf),
+    Unknown,
+    Stop,
 }
 
 fn work_path(p: &Path) -> bool {
@@ -269,21 +291,22 @@ pub fn spawn_row(
     root: PathBuf,
     skip: impl Fn(&Path) -> bool + Send + 'static,
     sink: impl Fn(TreeEvent) -> bool + Send + 'static,
-) {
+) -> Stopper {
+    let (tx, rx) = std::sync::mpsc::channel::<Note>();
+    let stopper = tx.clone();
     std::thread::spawn(move || {
-        let (tx, rx) = std::sync::mpsc::channel::<Option<PathBuf>>();
         let watcher = start_watch(&root, move |res| match res {
             Ok(ev) if reads_only(&ev) => {}
             Ok(ev) if matches!(ev.kind, notify::EventKind::Other) => {
-                let _ = tx.send(None);
+                let _ = tx.send(Note::Unknown);
             }
             Ok(ev) => {
                 for p in ev.paths.into_iter().filter(|p| work_path(p) && !skip(p)) {
-                    let _ = tx.send(Some(p));
+                    let _ = tx.send(Note::Path(p));
                 }
             }
             Err(_) => {
-                let _ = tx.send(None);
+                let _ = tx.send(Note::Unknown);
             }
         });
         let Some(_watcher) = watcher else {
@@ -291,12 +314,19 @@ pub fn spawn_row(
             return;
         };
         while let Ok(first) = rx.recv() {
-            let mut paths: Vec<PathBuf> = first.into_iter().collect();
-            let mut unknown = paths.is_empty();
-            gather(&rx, QUIET, MAX_WAIT, |next| match next {
-                Some(p) if paths.len() <= MAX_PATHS => paths.push(p),
+            let mut paths: Vec<PathBuf> = Vec::new();
+            let mut unknown = false;
+            let mut stop = false;
+            let mut take = |note: Note| match note {
+                Note::Path(p) if paths.len() <= MAX_PATHS => paths.push(p),
+                Note::Stop => stop = true,
                 _ => unknown = true,
-            });
+            };
+            take(first);
+            gather(&rx, QUIET, MAX_WAIT, &mut take);
+            if stop {
+                return;
+            }
             let names = if unknown { None } else { relative_names(&root, paths) };
             let names = names.map(|mut v| {
                 v.sort();
@@ -308,4 +338,7 @@ pub fn spawn_row(
             }
         }
     });
+    Stopper(Box::new(move || {
+        let _ = stopper.send(Note::Stop);
+    }))
 }

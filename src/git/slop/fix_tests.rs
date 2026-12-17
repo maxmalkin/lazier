@@ -178,3 +178,72 @@ fn a_missing_folder_and_a_locked_worktree_get_a_clear_answer() {
     assert!(done.refused && done.output[0].contains("unlock it first"), "{done:?}");
     assert!(locked.exists());
 }
+
+struct Gone(std::sync::mpsc::Sender<()>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
+#[test]
+fn a_stopped_watcher_thread_ends_without_an_event() {
+    use crate::git::watch::{spawn_common, spawn_row};
+    let fix = Fix::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let guard = Gone(tx.clone());
+    let common = fix.main.join(".git").canonicalize().unwrap();
+    let one = spawn_common(common, move |_| {
+        let _ = &guard;
+        true
+    });
+    let guard = Gone(tx);
+    let two = spawn_row(
+        fix.main.canonicalize().unwrap(),
+        |_| false,
+        move |_| {
+            let _ = &guard;
+            true
+        },
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(rx.try_recv().is_err());
+    one.stop();
+    two.stop();
+    assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok());
+    assert!(rx.recv_timeout(Duration::from_secs(3)).is_ok());
+}
+
+#[test]
+fn dropping_the_engine_ends_every_thread_that_holds_it() {
+    let fix = Fix::new();
+    let trees: Vec<_> = (0..10).map(|n| fix.tree(&format!("w{n}"))).collect();
+    let (engine, rx, mut view) = boot(&fix, "main");
+    view.drain(&rx, 300);
+    let weak = std::sync::Arc::downgrade(engine.shared());
+    assert!(weak.strong_count() > 10);
+    drop(engine);
+    let end = Instant::now() + Duration::from_secs(5);
+    while weak.strong_count() > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(weak.strong_count(), 0, "{} trees", trees.len());
+}
+
+#[test]
+fn a_removed_row_ends_its_watcher() {
+    let fix = Fix::new();
+    let extra = fix.tree("extra");
+    let (engine, rx, mut view) = boot(&fix, "main");
+    view.drain(&rx, 300);
+    let shared = engine.shared().clone();
+    let before = std::sync::Arc::strong_count(&shared);
+    git_in(&fix.main, &["worktree", "remove", "--force", extra.to_str().unwrap()]);
+    assert!(view.pump(&rx, 20, |v| v.rows.len() == 1));
+    let end = Instant::now() + Duration::from_secs(5);
+    while std::sync::Arc::strong_count(&shared) >= before && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(std::sync::Arc::strong_count(&shared) < before);
+}
