@@ -329,6 +329,21 @@ fn canonical_event<'a>(agent: &str, name: &'a str) -> &'a str {
     }
 }
 
+pub fn event_means(agent: &str, name: &str) -> &'static str {
+    match canonical_event(agent, name) {
+        "UserPromptSubmit" => "working: the prompt",
+        "PostToolUse" => "working: the tool and its target",
+        "PermissionRequest" => "waiting: the tool that asks",
+        "Notification" => "waiting: only when it needs you",
+        "Stop" => "done: the last answer",
+        "StopFailure" => "error: the failure text",
+        "SubagentStop" => "no state: counts a subagent run",
+        "SessionStart" => "no state: notes the session",
+        "SessionEnd" => "exited",
+        _ => "ignored",
+    }
+}
+
 fn failure_text(input: &Json) -> Option<String> {
     let text = ["last_assistant_message", "error_details", "error"]
         .into_iter()
@@ -515,6 +530,20 @@ pub fn run(cmd: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_event_has_a_plain_meaning() {
+        assert_eq!(event_means("claude", "PermissionRequest"), "waiting: the tool that asks");
+        assert_eq!(event_means("gemini", "AfterAgent"), "done: the last answer");
+        assert_eq!(event_means("gemini", "BeforeAgent"), "working: the prompt");
+        assert_eq!(event_means("claude", "PostToolUseFailure"), "working: the tool and its target");
+        assert_eq!(event_means("codex", "Nope"), "ignored");
+        for agent in AGENTS {
+            for name in hook_events(agent) {
+                assert_ne!(event_means(agent, name), "ignored", "{agent} {name}");
+            }
+        }
+    }
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT: AtomicU32 = AtomicU32::new(0);

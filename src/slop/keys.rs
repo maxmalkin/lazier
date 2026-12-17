@@ -245,7 +245,15 @@ impl Model {
         } else {
             let last = self.hooks.len().saturating_sub(1);
             self.hooks_cur = self.hooks_cur.saturating_add_signed(d).min(last);
+            self.scroll_to_hook();
         }
+    }
+
+    pub fn scroll_to_hook(&mut self) {
+        let starts = view::hook_starts(self);
+        let at = starts.get(self.hooks_cur).copied().unwrap_or(0);
+        let max = layout::find(self, 5).map_or(0, |r| view::max_scroll(self.panel_len(5), r));
+        self.scroll[5] = at.min(max);
     }
 
     fn agents_panel(&mut self, panel: u8) {

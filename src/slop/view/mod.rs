@@ -140,6 +140,9 @@ fn bar(m: &Model, width: usize) -> Line<'static> {
     }
 }
 
+#[cfg(test)]
+pub use agents::hook_lines_for_test;
+pub use agents::hook_starts;
 pub use common::max_scroll;
 #[cfg(test)]
 pub use land::land_rows;
@@ -161,7 +164,6 @@ pub fn list_shape(m: &Model, panel: u8) -> Option<ListShape> {
         (Screen::Focus(id), 4) => shape(true, m.file_index(id), files(id), 1),
         (Screen::Land, 1) => shape(true, m.land_cur, m.queue().len(), 2),
         (Screen::Agents, 1) => shape(true, m.agents_cur, m.rows.len(), 1),
-        (Screen::Agents, 5) => shape(true, m.hooks_cur, m.hooks.len(), 2),
         _ => None,
     }
 }
@@ -180,6 +182,7 @@ pub fn panel_len(m: &Model, panel: u8) -> usize {
         (Screen::Land, 2) => land::touch_lines(m, &land::land_rows(m)).len(),
         (Screen::Land, 3) => land::conflict_len(m),
         (Screen::Land, 4) => land::brief_len(m),
+        (Screen::Agents, 5) => agents::hook_lines(m, false).0.len(),
         (Screen::Board, 4) => board::grid_lines(m).len() + 1 + data::clash_lines(m).len(),
         _ => 0,
     }

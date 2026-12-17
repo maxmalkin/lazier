@@ -1,8 +1,8 @@
 use ratatui::Frame;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
-use super::common::{Table, bold, dim, fg, lr, pad, rows_panel, text_panel};
+use super::common::{Table, bold, dim, fg, pad, rows_panel, text_panel};
 use super::data::knows;
 use crate::slop::layout::{self, Pane};
 use crate::slop::model::{HookState, Model, Row};
@@ -127,26 +127,33 @@ fn state_cell(s: &HookState) -> (String, Color) {
     }
 }
 
-fn hooks(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
-    let w = p.rect.width.saturating_sub(2) as usize;
-    let head = Line::from(dim("hooks in the agent settings (i installs)"));
-    let t = Table {
-        title: "[5]─Hooks installed",
-        focused: on,
-        sel: m.hooks_cur,
-        len: m.hooks.len(),
-        rowh: 2,
-        head: Some(head),
-    };
-    rows_panel(frame, p.rect, &t, &|i, _| {
-        let h = &m.hooks[i];
+pub fn hook_lines(m: &Model, on: bool) -> (Vec<Line<'static>>, Vec<usize>) {
+    let mut lines = Vec::new();
+    let mut starts = Vec::new();
+    for (i, h) in m.hooks.iter().enumerate() {
+        starts.push(lines.len());
         let (text, color) = state_cell(&h.state);
+        let mut head = Line::from(vec![bold(pad(h.agent, 8), Color::White), fg(text, color)]);
+        if i == m.hooks_cur {
+            let bg = if on { Color::Blue } else { Color::Rgb(48, 48, 56) };
+            head = head.style(Style::new().bg(bg));
+        }
+        lines.push(head);
         let path = h.path.as_ref().map(|p| super::home_path(p)).unwrap_or_default();
-        vec![
-            lr(vec![bold(pad(h.agent, 8), Color::White), fg(text, color)], Vec::new(), w),
-            Line::from(dim(format!("  {path}"))),
-        ]
-    });
+        lines.push(Line::from(dim(format!("  {path}"))));
+        for name in crate::agent::hook_events(h.agent) {
+            let means = crate::agent::event_means(h.agent, name);
+            lines.push(Line::from(vec![Span::raw(format!("  {name:<20}")), dim(means)]));
+        }
+        lines.push(Line::default());
+    }
+    (lines, starts)
+}
+
+fn hooks(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
+    let (lines, _) = hook_lines(m, on);
+    let title = "[5]─Hooks installed─event to state (i installs)";
+    text_panel(frame, p.rect, title, on, &lines, m.scroll[5]);
 }
 
 fn examples(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
@@ -160,4 +167,13 @@ fn examples(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
         Line::from(dim("y copies the Claude hooks JSON for the settings file")),
     ];
     text_panel(frame, p.rect, "[6]─Report and run", on, &lines, m.scroll[6]);
+}
+
+pub fn hook_starts(m: &Model) -> Vec<usize> {
+    hook_lines(m, false).1
+}
+
+#[cfg(test)]
+pub fn hook_lines_for_test(m: &Model) -> (Vec<Line<'static>>, Vec<usize>) {
+    hook_lines(m, false)
 }

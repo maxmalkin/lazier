@@ -740,7 +740,7 @@ fn mouse_on_the_land_and_agents_screens() {
     let mut m = with_hooks("mouse");
     open_agents(&mut m, 160, 45);
     let hooks = rect_of(&m, 5);
-    click(&mut m, hooks.x + 3, hooks.y + 2 + 2 * 2);
+    click(&mut m, hooks.x + 3, hooks.y + 1 + 23);
     assert_eq!((m.focus, m.hooks_cur), (5, 2));
     let rows = rect_of(&m, 1);
     click(&mut m, rows.x + 3, rows.y + 2 + 3);
@@ -981,4 +981,36 @@ fn a_repaint_clears_the_screen_and_the_next_frame_draws_all_of_it() {
     assert!(t.backend().to_string().trim().lines().all(|l| l.trim_matches(['"', ' ']).is_empty()));
     t.draw(|f| super::view::render(f, &m, &marks)).unwrap();
     assert_eq!(t.backend().to_string(), first);
+}
+
+#[test]
+fn the_hook_pane_lists_each_event_and_what_it_means() {
+    let mut m = with_hooks("events");
+    open_agents(&mut m, 160, 45);
+    let (lines, starts) = super::view::hook_lines_for_test(&m);
+    let text: Vec<String> = lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+        .collect();
+    assert_eq!(starts, [0, 13, 23]);
+    assert!(text.iter().any(|l| l.contains("PermissionRequest") && l.contains("waiting")));
+    assert!(text.iter().any(|l| l.contains("BeforeAgent") && l.contains("working")));
+    assert!(text.iter().any(|l| l.contains("SessionEnd") && l.contains("exited")));
+}
+
+#[test]
+fn j_on_the_hook_pane_scrolls_to_the_agent_and_the_wheel_scrolls() {
+    let mut m = with_hooks("scroll");
+    open_agents(&mut m, 80, 24);
+    code(&mut m, KeyCode::Tab);
+    key(&mut m, 'j');
+    assert_eq!(m.hooks_cur, 1);
+    assert!(m.scroll[5] > 0);
+    let before = m.scroll[5];
+    let r = rect_of(&m, 5);
+    mouse(&mut m, MouseEventKind::ScrollDown, r.x + 3, r.y + 2);
+    assert!(m.scroll[5] >= before);
+    mouse(&mut m, MouseEventKind::ScrollUp, r.x + 3, r.y + 2);
+    mouse(&mut m, MouseEventKind::ScrollUp, r.x + 3, r.y + 2);
+    assert!(m.scroll[5] <= before);
 }

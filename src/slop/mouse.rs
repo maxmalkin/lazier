@@ -38,14 +38,25 @@ impl Model {
 
     fn click(&mut self, p: Pane, y: u16) {
         self.focus_pane(p.id);
+        if matches!((self.screen, p.id), (Screen::Agents, 5)) {
+            return self.click_hook(p, y);
+        }
         let Some(idx) = view::list_hit(self, p.id, p.rect, y) else { return };
         match (self.screen, p.id) {
             (Screen::Board, 1) => self.click_row(idx),
             (Screen::Board, 3) | (Screen::Focus(_), 4) => self.pick_file_at(idx),
             (Screen::Land, 1) => self.set_land_cur(idx),
             (Screen::Agents, 1) => self.agents_cur = idx,
-            (Screen::Agents, 5) => self.hooks_cur = idx,
             _ => {}
+        }
+    }
+
+    fn click_hook(&mut self, p: Pane, y: u16) {
+        let Some(line) = usize::from(y).checked_sub(usize::from(p.rect.y) + 1) else { return };
+        let line = line + self.scroll[5];
+        let starts = view::hook_starts(self);
+        if let Some(i) = starts.iter().rposition(|s| *s <= line) {
+            self.hooks_cur = i;
         }
     }
 
@@ -78,7 +89,6 @@ impl Model {
                 self.land_step_list(d, len);
             }
             (Screen::Agents, 1) => self.agents_move(1, d),
-            (Screen::Agents, 5) => self.agents_move(5, d),
             _ => {}
         }
     }
