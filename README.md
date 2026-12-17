@@ -85,6 +85,52 @@ bottom shows the keys for the panel in focus.
 | `W` | Worktrees |
 | `@` | Command log: each command, its result, and its time |
 
+## Slop mode
+
+Slop mode is a full screen to watch many coding agents at once. Each agent
+works in its own git worktree. Run:
+
+```sh
+lazier --mode slop
+```
+
+`--mode base` is the normal view. It is the default.
+
+The board lists every worktree. The ones that need you come first. For each
+one you see what it changed, its diff, and which files clash with another
+worktree or with the base branch. The mouse works too: click a panel or a row,
+and scroll with the wheel.
+
+| Key | Does |
+|-----|------|
+| `j` `k` | Move between worktrees |
+| `enter` | Focus: one worktree in detail |
+| `L` | Land screen: land finished branches in order |
+| `a` | Agents screen: how each agent reports, and the hook status |
+| `J` `K` | Pick a file |
+| `t` | Go to the agent terminal (in tmux) |
+| `l` | Land the worktree |
+| `r` | Rebase it onto the base |
+| `n` | New worktree |
+| `d` | Remove the worktree |
+| `?` | All keys |
+| `q` | Quit |
+
+lazier knows what an agent does when the agent tells it. Without that, it
+guesses from file changes. There are three ways:
+
+```sh
+lazier hook install claude
+lazier hook install codex
+lazier hook install gemini
+lazier report waiting "need a decision"
+lazier run -- aider
+```
+
+`lazier hook install <agent>` writes the hooks into the settings of that
+agent. `lazier report` lets any script or agent say its state. `lazier run --`
+runs any command and notes when it starts and ends.
+
 ## Features
 
 - **stage** by file, directory, hunk, or single line
