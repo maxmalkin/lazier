@@ -96,3 +96,337 @@ fn the_busy_rule_reads_the_newest_events() {
     assert!(matches!(m.overlay, Overlay::None));
     assert_eq!(m.screen, Screen::Board);
 }
+
+fn debug_out(m: &mut Model) -> Vec<String> {
+    std::mem::take(&mut m.out).iter().map(|o| format!("{o:?}")).collect()
+}
+
+fn debug_out_peek(m: &Model) -> Vec<String> {
+    m.out.iter().map(|o| format!("{o:?}")).collect()
+}
+
+fn asked(m: &mut Model) -> Vec<String> {
+    debug_out(m)
+        .into_iter()
+        .filter(|s| !s.starts_with("Req(Diff") && !s.starts_with("Req(Commits"))
+        .collect()
+}
+
+#[test]
+fn board_keys_move_open_and_ask() {
+    let mut m = sample();
+    assert_eq!(m.selected, 2);
+    key(&mut m, 'j');
+    assert_eq!(m.selected, 3);
+    key(&mut m, 'k');
+    key(&mut m, 'k');
+    assert_eq!(m.selected, 2);
+    code(&mut m, KeyCode::Down);
+    code(&mut m, KeyCode::Up);
+    assert_eq!(m.selected, 2);
+    key(&mut m, 'J');
+    assert_eq!(m.picked_file(2).as_deref(), Some("src/app.rs"));
+    key(&mut m, 'K');
+    assert_eq!(m.picked_file(2).as_deref(), Some("src/ui/board.rs"));
+    code(&mut m, KeyCode::Enter);
+    assert_eq!(m.screen, Screen::Focus(2));
+    code(&mut m, KeyCode::Esc);
+    assert_eq!(m.screen, Screen::Board);
+    key(&mut m, 'L');
+    assert_eq!(m.screen, Screen::Land);
+    code(&mut m, KeyCode::Esc);
+    key(&mut m, 'a');
+    assert_eq!(m.screen, Screen::Agents);
+    code(&mut m, KeyCode::Esc);
+    assert_eq!(m.screen, Screen::Board);
+    key(&mut m, 'q');
+    assert!(m.quit);
+}
+
+#[test]
+fn board_action_keys_send_the_right_requests() {
+    let mut m = sample();
+    m.out.clear();
+    key(&mut m, 'r');
+    let got = asked(&mut m);
+    assert_eq!(got, ["Req(Rebase { id: 2, busy: true })"]);
+    key(&mut m, 'R');
+    assert_eq!(asked(&mut m), ["Req(RebaseAll { busy: [2, 5, 6] })"]);
+    key(&mut m, 'l');
+    assert!(matches!(m.overlay, Overlay::Confirm { .. }));
+    assert!(asked(&mut m).is_empty());
+    key(&mut m, 'y');
+    assert_eq!(asked(&mut m), ["Req(Land { id: 2, busy: true })"]);
+    m.select_row(3);
+    key(&mut m, 'd');
+    key(&mut m, 'y');
+    assert_eq!(asked(&mut m), ["Req(Remove { id: 3, busy: false, force: false })"]);
+    key(&mut m, 'l');
+    key(&mut m, 'n');
+    assert!(matches!(m.overlay, Overlay::None));
+    assert!(asked(&mut m).is_empty());
+}
+
+#[test]
+fn removing_the_main_worktree_is_refused_here() {
+    let mut m = sample();
+    m.select_row(1);
+    key(&mut m, 'd');
+    assert!(matches!(m.overlay, Overlay::None));
+    assert_eq!(m.message.as_ref().map(|x| x.0), Some(false));
+    assert!(asked(&mut m).is_empty());
+}
+
+#[test]
+fn a_new_worktree_asks_for_a_name() {
+    let mut m = sample();
+    key(&mut m, 'n');
+    for c in "fix-it".chars() {
+        key(&mut m, c);
+    }
+    code(&mut m, KeyCode::Backspace);
+    key(&mut m, 'x');
+    code(&mut m, KeyCode::Enter);
+    assert_eq!(
+        asked(&mut m),
+        ["Req(NewWorktree { name: \"fix-it\" })".replace("fix-it", "fix-ix")]
+    );
+    key(&mut m, 'n');
+    key(&mut m, 'a');
+    key(&mut m, ' ');
+    code(&mut m, KeyCode::Enter);
+    assert!(asked(&mut m).is_empty());
+    assert_eq!(m.message.as_ref().map(|x| x.0), Some(false));
+    key(&mut m, 'n');
+    code(&mut m, KeyCode::Esc);
+    assert!(matches!(m.overlay, Overlay::None));
+}
+
+#[test]
+fn terminal_needs_tmux_and_a_pane() {
+    let mut m = sample();
+    m.out.clear();
+    key(&mut m, 't');
+    assert_eq!(m.message.as_ref().map(|x| x.0), Some(false));
+    assert!(asked(&mut m).is_empty());
+    m.env.in_tmux = true;
+    key(&mut m, 't');
+    assert_eq!(asked(&mut m), ["Req(TmuxSelect { pane: \"%4\" })"]);
+    m.select_row(3);
+    key(&mut m, 't');
+    assert!(asked(&mut m).is_empty());
+    assert!(m.message.as_ref().is_some_and(|x| !x.0 && x.1.contains("no tmux pane")));
+}
+
+#[test]
+fn selecting_a_row_asks_for_its_diff_and_commits() {
+    let mut m = sample();
+    let got = debug_out(&mut m);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got.iter().any(|s| s.starts_with("Req(Commits(2))")));
+    assert!(
+        got.iter().any(|s| s.contains("path: \"src/ui/board.rs\"") && s.contains("split: false"))
+    );
+    m.sync();
+    assert!(debug_out(&mut m).is_empty());
+}
+
+#[test]
+fn an_old_diff_reply_is_dropped() {
+    use crate::git::slop::{DiffReply, SlopMsg};
+    let mut m = sample();
+    m.sync();
+    m.out.clear();
+    key(&mut m, 'J');
+    let mut seqs = debug_out(&mut m);
+    seqs.retain(|s| s.contains("Diff"));
+    assert_eq!(seqs.len(), 1);
+    let old = DiffReply {
+        id: 2,
+        seq: 1,
+        path: "src/ui/board.rs".into(),
+        vs_base: "+old".into(),
+        committed: String::new(),
+        work: String::new(),
+    };
+    m.update(Msg::Slop(SlopMsg::Diff(Box::new(old))));
+    assert!(m.diff.get(&(2, "src/app.rs".to_string(), false)).is_none());
+}
+
+#[test]
+fn a_summary_for_a_gone_row_is_ignored() {
+    use crate::git::slop::SlopMsg;
+    let mut m = sample();
+    let gone = summary(99, "x", 1, 0, vec![], crate::git::slop::Merge::Clean);
+    assert!(m.update(Msg::Slop(SlopMsg::Summary(Box::new(gone)))));
+    assert_eq!(m.rows.len(), 7);
+}
+
+#[test]
+fn a_bell_rings_once_when_a_row_starts_to_wait() {
+    use crate::agent::State;
+    let mut m = sample();
+    assert!(!m.bell);
+    m.take_events(5, vec![ev(0, Some(State::Waiting), "codex", "report", "login")]);
+    assert!(std::mem::take(&mut m.bell));
+    m.take_events(5, vec![ev(0, Some(State::Waiting), "codex", "report", "login again")]);
+    assert!(!m.bell);
+    m.take_events(5, vec![ev(0, Some(State::Error), "codex", "report", "boom")]);
+    assert!(std::mem::take(&mut m.bell));
+    m.take_events(5, vec![ev(0, Some(State::Done), "codex", "report", "ok")]);
+    assert!(!m.bell);
+}
+
+#[test]
+fn the_first_load_does_not_ring() {
+    use crate::agent::State;
+    let base = m_base();
+    let mut m = Model::new("/work/x".into(), "x".into(), base, env(false));
+    m.update(Msg::Slop(crate::git::slop::SlopMsg::Rows(vec![meta(1, "x", "x", true)])));
+    m.take_events(1, vec![ev(5, Some(State::Waiting), "claude", "hook", "ask")]);
+    assert!(!m.bell);
+}
+
+fn m_base() -> crate::git::slop::BaseInfo {
+    crate::git::slop::BaseInfo { name: "main".into(), id: "a".into(), short: "a".into() }
+}
+
+#[test]
+fn only_key_presses_count() {
+    use ratatui::crossterm::event::{KeyEventKind, KeyEventState};
+    let mut m = sample();
+    let mut release = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+    release.kind = KeyEventKind::Release;
+    release.state = KeyEventState::NONE;
+    assert!(!m.update(Msg::Key(release)));
+    assert_eq!(m.selected, 2);
+}
+
+#[test]
+fn the_help_window_opens_scrolls_and_closes() {
+    let mut m = sample();
+    key(&mut m, '?');
+    assert!(matches!(m.overlay, Overlay::Help(0)));
+    key(&mut m, 'j');
+    assert!(matches!(m.overlay, Overlay::Help(1)));
+    key(&mut m, 'x');
+    assert!(matches!(m.overlay, Overlay::None));
+}
+
+#[test]
+fn a_failed_remove_asks_for_force() {
+    use crate::git::slop::{Done, Op, SlopMsg};
+    let mut m = sample();
+    let done = Done {
+        op: Op::Remove,
+        id: Some(3),
+        ok: false,
+        refused: true,
+        can_force: true,
+        output: vec!["it has changes".into()],
+    };
+    m.update(Msg::Slop(SlopMsg::Done(done)));
+    assert!(matches!(m.overlay, Overlay::Confirm { .. }));
+    key(&mut m, 'y');
+    assert_eq!(asked(&mut m), ["Req(Remove { id: 3, busy: false, force: true })"]);
+}
+
+#[test]
+fn done_messages_show_the_last_piece_of_a_progress_line() {
+    use crate::git::slop::{Done, Op, SlopMsg};
+    let mut m = sample();
+    let done = Done {
+        op: Op::Rebase,
+        id: Some(3),
+        ok: true,
+        refused: false,
+        can_force: false,
+        output: vec!["Rebasing (1/3)\rRebasing (3/3)".into()],
+    };
+    m.update(Msg::Slop(SlopMsg::Done(done)));
+    assert_eq!(m.message, Some((true, "Rebasing (3/3)".to_string())));
+}
+
+fn open_focus(m: &mut Model, id: u32, w: u16, h: u16) {
+    m.select_row(id);
+    code(m, KeyCode::Enter);
+    m.area = ratatui::layout::Rect::new(0, 0, w, h);
+    settle(m);
+}
+
+#[test]
+fn focus_160x45() {
+    let mut m = sample();
+    open_focus(&mut m, 2, 160, 45);
+    snap("lazier__slop__tests__focus_160x45", &mut m, 160, 45);
+}
+
+#[test]
+fn focus_80x24() {
+    let mut m = sample();
+    open_focus(&mut m, 2, 80, 24);
+    snap("lazier__slop__tests__focus_80x24", &mut m, 80, 24);
+}
+
+#[test]
+fn focus_keys_pick_files_and_hand_over() {
+    use super::model::Out;
+    let mut m = sample();
+    open_focus(&mut m, 2, 160, 45);
+    assert_eq!(m.screen, Screen::Focus(2));
+    key(&mut m, 'j');
+    key(&mut m, 'j');
+    assert_eq!(m.picked_file(2).as_deref(), Some("src/event.rs"));
+    key(&mut m, 'k');
+    assert_eq!(m.picked_file(2).as_deref(), Some("src/app.rs"));
+    m.out.clear();
+    code(&mut m, KeyCode::Enter);
+    let full: Vec<_> = m
+        .out
+        .iter()
+        .filter_map(|o| if let Out::Full(p) = o { Some(p.clone()) } else { None })
+        .collect();
+    assert_eq!(full, [std::path::PathBuf::from("/work/slop-board")]);
+}
+
+#[test]
+fn focus_asks_for_the_split_diff_and_copies_the_brief() {
+    let mut m = sample();
+    open_focus(&mut m, 2, 160, 45);
+    m.out.clear();
+    m.sync();
+    key(&mut m, 'j');
+    let got = debug_out(&mut m);
+    assert!(got.iter().any(|s| s.contains("split: true") && s.contains("src/app.rs")), "{got:?}");
+    settle(&mut m);
+    m.out.clear();
+    key(&mut m, 'b');
+    assert!(debug_out_peek(&m).iter().any(|s| s.starts_with("Req(Brief(2))")));
+    answer(&mut m);
+    let copied = debug_out(&mut m);
+    assert!(
+        copied.iter().any(|s| s.starts_with("Req(Copy(\"Rebase the branch slop-board onto main")),
+        "{copied:?}"
+    );
+    assert_eq!(m.message, Some((true, "brief copied".to_string())));
+}
+
+#[test]
+fn focus_keys_land_rebase_and_terminal() {
+    let mut m = sample();
+    m.env.in_tmux = true;
+    open_focus(&mut m, 2, 160, 45);
+    m.out.clear();
+    key(&mut m, 'r');
+    key(&mut m, 't');
+    key(&mut m, 'l');
+    key(&mut m, 'y');
+    assert_eq!(
+        asked(&mut m),
+        [
+            "Req(Rebase { id: 2, busy: true })",
+            "Req(TmuxSelect { pane: \"%4\" })",
+            "Req(Land { id: 2, busy: true })"
+        ]
+    );
+}
