@@ -923,3 +923,45 @@ fn name_of(i: u32) -> String {
 fn git_is_found_on_this_machine() {
     assert!(super::git_found());
 }
+
+fn done_of(op: crate::git::slop::Op, id: Option<u32>) -> Msg {
+    let done = crate::git::slop::Done {
+        op,
+        id,
+        ok: true,
+        refused: false,
+        can_force: false,
+        output: Vec::new(),
+    };
+    Msg::Slop(crate::git::slop::SlopMsg::Done(done))
+}
+
+#[test]
+fn enter_waits_while_a_land_rebase_or_remove_runs() {
+    use crate::git::slop::Op;
+    let mut m = sample();
+    open_focus(&mut m, 3, 160, 45);
+    key(&mut m, 'r');
+    m.out.clear();
+    code(&mut m, KeyCode::Enter);
+    assert!(m.out.is_empty());
+    assert_eq!(m.message, Some((false, "an action runs; wait".to_string())));
+    m.update(done_of(Op::Rebase, Some(3)));
+    code(&mut m, KeyCode::Enter);
+    assert!(m.out.iter().any(|o| matches!(o, super::model::Out::Full(_))));
+}
+
+#[test]
+fn a_rebase_all_holds_enter_until_its_last_result() {
+    use crate::git::slop::Op;
+    let mut m = sample();
+    open_focus(&mut m, 3, 160, 45);
+    key(&mut m, 'a');
+    code(&mut m, KeyCode::Esc);
+    code(&mut m, KeyCode::Esc);
+    key(&mut m, 'R');
+    m.update(done_of(Op::Rebase, Some(3)));
+    assert!(m.action_runs());
+    m.update(done_of(Op::RebaseAll, None));
+    assert!(!m.action_runs());
+}

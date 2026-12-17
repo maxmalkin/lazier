@@ -246,6 +246,8 @@ pub struct Model {
     pub hooks: Vec<HookStatus>,
     pub env: Env,
     pub held: VecDeque<Done>,
+    pub running: usize,
+    pub running_all: usize,
 }
 
 pub fn assign_tag(name: &str, used: &HashSet<char>) -> char {
@@ -306,6 +308,8 @@ impl Model {
             hooks: Vec::new(),
             env,
             held: VecDeque::new(),
+            running: 0,
+            running_all: 0,
         }
     }
 
@@ -357,6 +361,13 @@ impl Model {
     }
 
     pub fn push(&mut self, req: Request) {
+        match req {
+            Request::Land { .. } | Request::Remove { .. } | Request::Rebase { .. } => {
+                self.running += 1;
+            }
+            Request::RebaseAll { .. } => self.running_all += 1,
+            _ => {}
+        }
         self.out.push(Out::Req(req));
     }
 
@@ -518,6 +529,8 @@ impl Model {
     pub fn engine_restarted(&mut self) {
         self.epoch += 1;
         self.reread = true;
+        self.running = 0;
+        self.running_all = 0;
         self.overlaps.clear();
         self.out.retain(|o| !matches!(o, Out::Read { .. }));
         for r in &mut self.rows {
@@ -682,7 +695,21 @@ impl Model {
         }
     }
 
+    pub fn action_runs(&self) -> bool {
+        self.running + self.running_all > 0
+    }
+
+    fn count_done(&mut self, op: Op) {
+        match op {
+            Op::Land | Op::Remove => self.running = self.running.saturating_sub(1),
+            Op::Rebase if self.running_all == 0 => self.running = self.running.saturating_sub(1),
+            Op::RebaseAll => self.running_all = self.running_all.saturating_sub(1),
+            _ => {}
+        }
+    }
+
     fn on_done(&mut self, d: Done) {
+        self.count_done(d.op);
         self.held.push_back(d);
         self.release();
     }

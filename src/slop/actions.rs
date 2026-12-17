@@ -150,6 +150,9 @@ impl Model {
     }
 
     pub fn full_lazier(&mut self, id: RowId) {
+        if self.action_runs() {
+            return self.say(false, "an action runs; wait");
+        }
         if let Some(path) = self.path_of(id).map(|p| p.to_path_buf()) {
             self.out.push(Out::Full(path));
         }
