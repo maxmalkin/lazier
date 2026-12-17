@@ -193,14 +193,14 @@ fn a_stopped_watcher_thread_ends_without_an_event() {
     let fix = Fix::new();
     let (tx, rx) = std::sync::mpsc::channel();
     let guard = Gone(tx.clone());
-    let common = fix.main.join(".git").canonicalize().unwrap();
+    let common = crate::git::canonical(&fix.main.join(".git")).unwrap();
     let one = spawn_common(common, move |_| {
         let _ = &guard;
         true
     });
     let guard = Gone(tx);
     let two = spawn_row(
-        fix.main.canonicalize().unwrap(),
+        crate::git::canonical(&fix.main).unwrap(),
         |_| false,
         move |_| {
             let _ = &guard;

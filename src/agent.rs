@@ -554,7 +554,7 @@ mod tests {
             std::env::temp_dir().join(format!("lazier-agent-{}-{name}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        crate::git::canonical(&dir).unwrap()
     }
 
     fn fake_repo(name: &str) -> (PathBuf, PathBuf) {
@@ -765,8 +765,9 @@ mod tests {
         git(&root, &["worktree", "add", "-q", "-b", "one", wt.to_str().unwrap()]);
         let sub = wt.join("deep");
         fs::create_dir_all(&sub).unwrap();
-        let got = git_dir_of(&sub).unwrap().canonicalize().unwrap();
-        let want = root.join(".git").join("worktrees").join("wt-one").canonicalize().unwrap();
+        let got = crate::git::canonical(&git_dir_of(&sub).unwrap()).unwrap();
+        let want =
+            crate::git::canonical(&root.join(".git").join("worktrees").join("wt-one")).unwrap();
         assert_eq!(got, want);
         assert_eq!(find_repo(&sub).unwrap().root, wt);
         assert_eq!(git_dir_of(&root), Some(root.join(".git")));

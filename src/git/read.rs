@@ -349,7 +349,7 @@ pub struct CommitFact {
 }
 
 fn real(path: &std::path::Path) -> std::path::PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    super::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn fact_of(repo: &gix::Repository, main: bool, locked: bool) -> Option<WtFact> {

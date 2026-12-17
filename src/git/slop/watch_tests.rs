@@ -23,6 +23,8 @@ fn git_dir_paths_map_to_keys() {
     assert_eq!(key("/g", "worktrees/a/rebase-apply"), row("a"));
     assert_eq!(key("/g", "lazier/agent.jsonl"), Some(GitKey::Agent("".into())));
     assert_eq!(key("/g", "lazier/agent.jsonl.1"), Some(GitKey::Agent("".into())));
+    assert_eq!(key("/g", "lazier"), Some(GitKey::Agent("".into())));
+    assert_eq!(key("/g", "worktrees/a/lazier"), Some(GitKey::Agent("a".into())));
     assert_eq!(key("/g", "worktrees/a/lazier/agent.jsonl"), Some(GitKey::Agent("a".into())));
     assert_eq!(key("/g", "refs/heads/feat/x"), Some(GitKey::Branch("feat/x".into())));
     assert_eq!(key("/g", "refs/tags/v1"), Some(GitKey::Refs));
@@ -100,7 +102,7 @@ fn next_keys(rx: &Receiver<GitEvent>, secs: u64, want: impl Fn(&HashSet<GitKey>)
 fn the_common_watcher_names_the_row_that_changed() {
     let fix = Fix::new();
     let feat = fix.tree("feat");
-    let common = fix.main.join(".git").canonicalize().unwrap();
+    let common = crate::git::canonical(&fix.main.join(".git")).unwrap();
     let (tx, rx) = channel();
     spawn_common(common.clone(), move |ev| tx.send(ev).is_ok());
     std::thread::sleep(Duration::from_millis(600));
@@ -118,7 +120,7 @@ fn the_common_watcher_names_the_row_that_changed() {
 #[test]
 fn the_common_watcher_sees_a_branch_move_and_a_new_worktree() {
     let fix = Fix::new();
-    let common = fix.main.join(".git").canonicalize().unwrap();
+    let common = crate::git::canonical(&fix.main.join(".git")).unwrap();
     let (tx, rx) = channel();
     spawn_common(common, move |ev| tx.send(ev).is_ok());
     std::thread::sleep(Duration::from_millis(600));
@@ -131,7 +133,7 @@ fn the_common_watcher_sees_a_branch_move_and_a_new_worktree() {
 #[test]
 fn the_common_watcher_ends_when_the_sink_says_stop() {
     let fix = Fix::new();
-    let common = fix.main.join(".git").canonicalize().unwrap();
+    let common = crate::git::canonical(&fix.main.join(".git")).unwrap();
     let (tx, rx) = channel();
     spawn_common(common, move |_| tx.send(()).is_ok() && false);
     std::thread::sleep(Duration::from_millis(600));
@@ -151,7 +153,7 @@ fn changed(rx: &Receiver<TreeEvent>, secs: u64) -> Option<(Option<Vec<String>>, 
 #[test]
 fn the_row_watcher_names_files_and_skips_noise() {
     let fix = Fix::new();
-    let root = fix.main.canonicalize().unwrap();
+    let root = crate::git::canonical(&fix.main).unwrap();
     let (tx, rx) = channel();
     spawn_row(root.clone(), |_| false, move |ev| tx.send(ev).is_ok());
     std::thread::sleep(Duration::from_millis(600));
@@ -169,7 +171,7 @@ fn the_row_watcher_names_files_and_skips_noise() {
 fn the_row_watcher_leaves_a_nested_row_to_that_row() {
     let fix = Fix::new();
     let inner = fix.nested("inner");
-    let root = fix.main.canonicalize().unwrap();
+    let root = crate::git::canonical(&fix.main).unwrap();
     let all: Vec<PathBuf> = vec![root.clone(), inner.clone()];
     let (tx, rx) = channel();
     let own = root.clone();
@@ -185,7 +187,7 @@ fn the_row_watcher_leaves_a_nested_row_to_that_row() {
 #[test]
 fn a_row_that_changes_all_the_time_still_reports_each_second() {
     let fix = Fix::new();
-    let root = fix.main.canonicalize().unwrap();
+    let root = crate::git::canonical(&fix.main).unwrap();
     let (tx, rx) = channel();
     spawn_row(root.clone(), |_| false, move |ev| tx.send(ev).is_ok());
     std::thread::sleep(Duration::from_millis(600));

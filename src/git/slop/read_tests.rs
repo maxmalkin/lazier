@@ -13,7 +13,7 @@ fn the_worktree_list_has_main_linked_and_nested() {
     let facts = read::worktree_facts(&fix.open());
     assert_eq!(facts.len(), 3);
     assert!(facts[0].main);
-    assert_eq!(facts[0].path, fix.main.canonicalize().unwrap());
+    assert_eq!(facts[0].path, crate::git::canonical(&fix.main).unwrap());
     assert_eq!(facts[0].branch.as_deref(), Some("main"));
     assert_eq!(facts[0].head.as_deref(), Some(id(&fix, "main").as_str()));
     let paths: Vec<_> = facts.iter().map(|f| f.path.clone()).collect();

@@ -8,7 +8,7 @@ use super::view_tests::boot;
 fn land(fix: &Fix, name: &str) -> (Done, super::view_tests::View) {
     let tree = fix.parent.join(format!("repo-{name}"));
     let (engine, rx, mut view) = boot(fix, "main");
-    let id = view.id_of(&tree.canonicalize().unwrap());
+    let id = view.id_of(&crate::git::canonical(&tree).unwrap());
     let done = view.ask(&engine, &rx, Request::Land { id, busy: false });
     (done, view)
 }

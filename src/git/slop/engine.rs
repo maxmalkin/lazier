@@ -465,8 +465,8 @@ impl Engine {
         let main = read::main_repo(&found.to_thread_local());
         let root =
             main.workdir().ok_or_else(|| anyhow::anyhow!("a bare repository has no work tree"))?;
-        let root = root.canonicalize()?;
-        let common = main.common_dir().canonicalize()?;
+        let root = crate::git::canonical(root)?;
+        let common = crate::git::canonical(main.common_dir())?;
         let name = base
             .map(str::to_string)
             .or_else(|| read::default_base(&main))

@@ -38,7 +38,7 @@ impl Fix {
         let raw = std::env::temp_dir().join(format!("lazier-slop-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&raw);
         std::fs::create_dir_all(&raw).unwrap();
-        let parent = raw.canonicalize().unwrap();
+        let parent = crate::git::canonical(&raw).unwrap();
         let main = parent.join("repo");
         std::fs::create_dir_all(&main).unwrap();
         let fix = Fix { parent, main };
@@ -70,13 +70,13 @@ impl Fix {
     pub fn tree(&self, name: &str) -> PathBuf {
         let path = self.parent.join(format!("repo-{name}"));
         self.git(&["worktree", "add", "--quiet", "-b", name, path.to_str().unwrap(), "main"]);
-        path.canonicalize().unwrap()
+        crate::git::canonical(&path).unwrap()
     }
 
     pub fn nested(&self, name: &str) -> PathBuf {
         let path = self.main.join(".claude").join("worktrees").join(name);
         self.git(&["worktree", "add", "--quiet", "-b", name, path.to_str().unwrap(), "main"]);
-        path.canonicalize().unwrap()
+        crate::git::canonical(&path).unwrap()
     }
 
     pub fn age(&self) {

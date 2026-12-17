@@ -158,7 +158,7 @@ fn the_main_row_does_not_count_a_nested_worktree() {
     let nested = fix.nested("inner");
     write_in(&nested, "deep.txt", "d\n");
     write_in(&fix.main, "own.txt", "o\n");
-    let main = fix.main.canonicalize().unwrap();
+    let main = crate::git::canonical(&fix.main).unwrap();
     let s = summary(&fix, &main, Hint::Full, &mut Cache::default(), &[&main, &nested]);
     let names: Vec<_> = s.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(names, vec!["own.txt"]);

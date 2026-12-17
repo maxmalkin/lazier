@@ -820,6 +820,21 @@ fn submodules(root: &PathBuf) -> Vec<SubmoduleEntry> {
         .collect()
 }
 
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else { return path.to_path_buf() };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+pub(crate) fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    path.canonicalize().map(|p| plain_path(&p))
+}
+
 /// Put text on the clipboard. Each system has its own program for it.
 pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), String> {
     let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {

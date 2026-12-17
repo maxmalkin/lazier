@@ -191,7 +191,7 @@ fn start_picks_the_default_base() {
     let (tx, _rx) = channel();
     let engine = Engine::start(tx, &fix.main, None).unwrap();
     assert_eq!(engine.info().base.name, "main");
-    assert_eq!(engine.info().root, fix.main.canonicalize().unwrap());
+    assert_eq!(engine.info().root, crate::git::canonical(&fix.main).unwrap());
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn start_works_from_inside_a_linked_worktree() {
     let one = fix.tree("one");
     let (tx, rx) = channel();
     let engine = Engine::start(tx, &one, Some("main")).unwrap();
-    assert_eq!(engine.info().root, fix.main.canonicalize().unwrap());
+    assert_eq!(engine.info().root, crate::git::canonical(&fix.main).unwrap());
     let mut view = View::default();
     assert!(view.pump(&rx, 20, |v| v.rows.len() == 2 && v.sums.len() == 2));
 }

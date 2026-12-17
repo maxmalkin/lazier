@@ -312,3 +312,14 @@ fn every_thread_ends_when_the_handle_drops_with_no_file_event() {
     };
     assert!(closed, "a thread still holds the sender");
 }
+
+#[test]
+fn a_verbatim_windows_path_loses_its_prefix() {
+    use std::path::Path;
+    let plain = |s: &str| super::plain_path(Path::new(s)).to_string_lossy().into_owned();
+    assert_eq!(plain(r"\\?\C:\Users\x\repo"), r"C:\Users\x\repo");
+    assert_eq!(plain(r"\\?\UNC\server\share\repo"), r"\\server\share\repo");
+    assert_eq!(plain(r"\\?\Volume{1}\repo"), r"\\?\Volume{1}\repo");
+    assert_eq!(plain(r"C:\Users\x"), r"C:\Users\x");
+    assert_eq!(plain("/tmp/x"), "/tmp/x");
+}
