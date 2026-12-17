@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{DiffTarget, Resp, display_diff, read, slop, spawn};
+use super::{DiffTarget, Req, Resp, display_diff, read, slop, spawn};
 use crate::event::Msg;
 
 /// A repository in a temporary directory. It goes away when the test ends,
@@ -341,4 +341,44 @@ fn a_diff_never_writes_the_index() {
     assert_eq!((text.as_str(), staged.as_str()), ("", ""));
     slop::exec::read_text(&repo.dir, &["diff", "HEAD", "--", "start.txt"]);
     assert_eq!(before, std::fs::read(&index).expect("read the index again"));
+}
+
+fn diffs_until(rx: &std::sync::mpsc::Receiver<Msg>, last: u64) -> Vec<u64> {
+    let mut seen = Vec::new();
+    while seen.last() != Some(&last) {
+        match rx.recv_timeout(std::time::Duration::from_secs(20)).expect("a diff arrives") {
+            Msg::Git(Resp::Diff { seq, .. }) => seen.push(seq),
+            Msg::Git(Resp::WriteDone { .. }) => panic!("the diff waited for the write"),
+            _ => {}
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_burst_of_diff_requests_reads_only_the_newest() {
+    let repo = Repo::new();
+    repo.write("start.txt", "second\n");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let git = spawn(tx, &repo.dir).expect("start the workers");
+    for seq in 1..=40 {
+        let target = DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false };
+        git.send(Req::Diff { seq, target });
+    }
+    let seen = diffs_until(&rx, 40);
+    assert!(seen.len() < 20, "{seen:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_diff_does_not_wait_for_a_slow_command() {
+    let repo = Repo::new();
+    repo.write("start.txt", "second\n");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let git = spawn(tx, &repo.dir).expect("start the workers");
+    let slow = ["-c", "alias.slow=!sleep 8", "slow"];
+    git.send(Req::Write(slow.iter().map(|s| s.to_string()).collect()));
+    let target = DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false };
+    git.send(Req::Diff { seq: 1, target });
+    diffs_until(&rx, 1);
 }

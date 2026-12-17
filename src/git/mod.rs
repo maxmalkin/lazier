@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::event::{Msg, Out};
 
@@ -263,6 +263,7 @@ pub enum Resp {
 pub struct Git {
     tx: Sender<Req>,
     log_tx: Sender<LogReq>,
+    diff_tx: Sender<(u64, DiffTarget)>,
     pub root: PathBuf,
     pub git_dir: PathBuf,
     alive: Arc<AtomicBool>,
@@ -311,6 +312,9 @@ impl Git {
             Req::LogFilter(text) => {
                 let _ = self.log_tx.send(LogReq::Filter(text));
             }
+            Req::Diff { seq, target } => {
+                let _ = self.diff_tx.send((seq, target));
+            }
             _ => {
                 let _ = self.tx.send(req);
             }
@@ -339,6 +343,9 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
     let out = Out::new(event_tx.clone(), alive.clone());
     let (repo, ev, log_root) = (shared.clone(), out.clone(), root.clone());
     std::thread::spawn(move || read::log_thread(repo, log_root, log_rx, ev));
+    let (diff_tx, diff_rx) = channel();
+    let (diff_root, ev) = (root.clone(), out.clone());
+    std::thread::spawn(move || diff_thread(&diff_root, &diff_rx, &ev));
     spawn_auto_fetch(root.clone(), out.clone());
     let watchers = [
         watch::spawn(git_dir.clone(), out.clone()),
@@ -377,10 +384,6 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                     entries: branches(&worker_root),
                 }),
                 Req::Stashes => read::stashes(&repo),
-                Req::Diff { seq, target } => {
-                    let (text, staged) = display_diff(&worker_root, &target);
-                    Some(Resp::Diff { seq, text, staged })
-                }
                 // A network command can take seconds. Give it its own
                 // thread, thus the other reads do not wait for it.
                 Req::Write(args) if is_network(&args) => {
@@ -491,7 +494,8 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                         .unwrap_or_default();
                     Some(Resp::Message { text, index })
                 }
-                Req::LogChunk { .. }
+                Req::Diff { .. }
+                | Req::LogChunk { .. }
                 | Req::LogRefresh { .. }
                 | Req::LogFilter(_)
                 | Req::LogFirstParent(_) => None,
@@ -506,7 +510,7 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
         }
     });
 
-    Ok(Git { tx, log_tx, root, git_dir, alive, watchers })
+    Ok(Git { tx, log_tx, diff_tx, root, git_dir, alive, watchers })
 }
 
 /// How long to wait between one quiet fetch and the next. LAZIER_FETCH_SECS
@@ -984,6 +988,16 @@ pub(crate) fn read_cmd(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "diff.autoRefreshIndex=false", "-C"]).arg(root);
     cmd
+}
+
+fn diff_thread(root: &PathBuf, rx: &Receiver<(u64, DiffTarget)>, ev: &Out) {
+    while let Ok(first) = rx.recv() {
+        let (seq, target) = rx.try_iter().last().unwrap_or(first);
+        let (text, staged) = display_diff(root, &target);
+        if ev.send(Msg::Git(Resp::Diff { seq, text, staged })).is_err() {
+            return;
+        }
+    }
 }
 
 fn header_only(out: &[u8]) -> bool {
