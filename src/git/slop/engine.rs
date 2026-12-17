@@ -73,6 +73,8 @@ pub(super) struct Shared {
 pub(super) struct Target {
     pub id: RowId,
     pub path: PathBuf,
+    pub git_dir: PathBuf,
+    pub locked: bool,
     pub branch: Option<String>,
     pub main: bool,
     pub activity: u64,

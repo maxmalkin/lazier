@@ -25,6 +25,16 @@ fn started_by(dir: &Path, onto: &str) -> bool {
     std::fs::read_to_string(dir.join("onto")).is_ok_and(|text| text.trim() == onto)
 }
 
+fn file_secs(path: &Path) -> u64 {
+    let time = std::fs::metadata(path).and_then(|m| m.modified());
+    let since = time.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    since.map_or(0, |d| d.as_secs())
+}
+
+fn git_file_time(git_dir: &Path) -> u64 {
+    file_secs(&git_dir.join("index")).max(file_secs(&git_dir.join("logs").join("HEAD")))
+}
+
 fn in_tmux() -> bool {
     std::env::var_os("TMUX").is_some_and(|v| !v.is_empty())
 }
@@ -50,11 +60,20 @@ impl Shared {
         Some(Target {
             id,
             path: row.meta.path.clone(),
+            git_dir: row.meta.git_dir.clone(),
+            locked: row.meta.locked,
             branch: summary.branch.clone(),
             main: row.meta.main,
             activity: row.activity.max(summary.last_change),
             summary,
         })
+    }
+
+    fn missing(&self, op: Op, id: RowId) -> Done {
+        let gone = self.lock().rows.get(&id).is_some_and(|r| r.meta.prunable);
+        let text =
+            if gone { "the folder is missing; run git worktree prune" } else { "the row is gone" };
+        refused(op, Some(id), text.into(), false)
     }
 
     fn begin(&self, id: RowId) -> Option<Guard<'_>> {
@@ -122,7 +141,8 @@ impl Shared {
             Merge::Conflict(paths) => paths.clone(),
             _ => Vec::new(),
         };
-        let idle = (t.activity > 0).then(|| unix_now().saturating_sub(t.activity));
+        let touched = t.activity.max(git_file_time(&t.git_dir));
+        let idle = (touched > 0).then(|| unix_now().saturating_sub(touched));
         let onto = self.base_ref(repo);
         Facts {
             busy,
@@ -188,7 +208,7 @@ impl Shared {
 
     fn land(&self, repo: &gix::Repository, id: RowId, busy: bool) -> Done {
         let Some(t) = self.target(id) else {
-            return refused(Op::Land, Some(id), "the row is gone".into(), false);
+            return self.missing(Op::Land, id);
         };
         let _one = self.land.lock().unwrap_or_else(|e| e.into_inner());
         let Some(_guard) = self.begin(id) else {
@@ -222,7 +242,7 @@ impl Shared {
 
     fn rebase(&self, repo: &gix::Repository, id: RowId, busy: bool) -> Done {
         let Some(t) = self.target(id) else {
-            return refused(Op::Rebase, Some(id), "the row is gone".into(), false);
+            return self.missing(Op::Rebase, id);
         };
         let Some(_guard) = self.begin(id) else {
             return refused(
@@ -280,7 +300,7 @@ impl Shared {
 
     fn remove(&self, repo: &gix::Repository, id: RowId, busy: bool, force: bool) -> Done {
         let Some(t) = self.target(id) else {
-            return refused(Op::Remove, Some(id), "the row is gone".into(), false);
+            return self.missing(Op::Remove, id);
         };
         let Some(_guard) = self.begin(id) else {
             return refused(
@@ -290,8 +310,17 @@ impl Shared {
                 false,
             );
         };
+        if t.locked {
+            return refused(
+                Op::Remove,
+                Some(id),
+                "the worktree is locked, unlock it first".into(),
+                false,
+            );
+        }
         let tip = self.base_tip(repo).unwrap_or_default();
-        if let Some(no) = refuse_remove(&self.facts(repo, &t, busy, &tip), force) {
+        let facts = self.facts(repo, &t, busy, &tip);
+        if let Some(no) = refuse_remove(&facts, force) {
             return refused(Op::Remove, Some(id), no.text, no.can_force);
         }
         let path = t.path.to_string_lossy().into_owned();
@@ -301,9 +330,10 @@ impl Shared {
         let mut ran = write_git(&self.root, &args, WRITE_LIMIT);
         let base = self.lock().base.name.clone();
         if let Some(branch) = t.branch.filter(|b| ran.ok && *b != base) {
-            let flag = if force { "-D" } else { "-d" };
-            let more = write_git(&self.root, &["branch", flag, &branch], QUICK);
-            ran.ok &= more.ok;
+            let more = write_git(&self.root, &["branch", "-D", &branch], QUICK);
+            if !more.ok {
+                ran.lines.push("worktree removed, branch kept".into());
+            }
             ran.lines.extend(more.lines);
         }
         self.push_lo(Job::Relist);

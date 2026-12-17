@@ -120,3 +120,61 @@ fn the_base_worktree_must_still_be_on_the_base() {
     fix.git(&["checkout", "--quiet", "-b", "work"]);
     assert!(!engine.shared().base_holds(&fix.main));
 }
+
+#[test]
+fn a_row_that_just_committed_is_not_rebased_yet() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    commit_in(&feat, "a.txt", "a\n");
+    fix.commit("m.txt", "m\n");
+    let (engine, rx, mut view) = boot(&fix, "main");
+    let id = view.id_of(&feat);
+    commit_in(&feat, "b.txt", "b\n");
+    let done = view.ask(&engine, &rx, Request::Rebase { id, busy: false });
+    assert!(done.refused && done.output[0].contains("a file changed"), "{done:?}");
+}
+
+#[test]
+fn remove_deletes_a_merged_branch_even_when_the_main_head_is_elsewhere() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    commit_in(&feat, "a.txt", "a\n");
+    fix.git(&["checkout", "--quiet", "-b", "work"]);
+    let (engine, rx, mut view) = boot(&fix, "main");
+    let id = view.id_of(&feat);
+    let landed = view.ask(&engine, &rx, Request::Land { id, busy: false });
+    assert!(landed.ok, "{landed:?}");
+    let done = view.ask(&engine, &rx, Request::Remove { id, busy: false, force: false });
+    assert!(done.ok && !feat.exists(), "{done:?}");
+    assert!(fix.git(&["branch", "--list", "feat"]).is_empty());
+}
+
+#[test]
+fn remove_says_when_the_branch_is_kept() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    std::fs::write(fix.main.join(".git/refs/heads/feat.lock"), "").unwrap();
+    let (engine, rx, mut view) = boot(&fix, "main");
+    let id = view.id_of(&feat);
+    let done = view.ask(&engine, &rx, Request::Remove { id, busy: false, force: false });
+    assert!(done.ok && !feat.exists(), "{done:?}");
+    assert!(done.output.iter().any(|l| l == "worktree removed, branch kept"), "{done:?}");
+    assert!(!fix.git(&["branch", "--list", "feat"]).is_empty());
+}
+
+#[test]
+fn a_missing_folder_and_a_locked_worktree_get_a_clear_answer() {
+    let fix = Fix::new();
+    let gone = fix.tree("gone");
+    let locked = fix.tree("locked");
+    fix.git(&["worktree", "lock", locked.to_str().unwrap()]);
+    std::fs::remove_dir_all(&gone).unwrap();
+    let (engine, rx, mut view) = boot(&fix, "main");
+    let gone_id = view.rows.iter().find(|r| r.prunable).unwrap().id;
+    let done = view.ask(&engine, &rx, Request::Remove { id: gone_id, busy: false, force: true });
+    assert!(done.refused && done.output[0].contains("git worktree prune"), "{done:?}");
+    let id = view.id_of(&locked);
+    let done = view.ask(&engine, &rx, Request::Remove { id, busy: false, force: true });
+    assert!(done.refused && done.output[0].contains("unlock it first"), "{done:?}");
+    assert!(locked.exists());
+}

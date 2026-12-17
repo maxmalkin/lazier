@@ -79,6 +79,22 @@ impl Fix {
         path.canonicalize().unwrap()
     }
 
+    pub fn age(&self) {
+        let common = self.main.join(".git");
+        let mut dirs = vec![common.clone()];
+        let linked = std::fs::read_dir(common.join("worktrees"));
+        dirs.extend(linked.into_iter().flatten().flatten().map(|e| e.path()));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(300);
+        for dir in dirs {
+            for file in [dir.join("index"), dir.join("logs").join("HEAD")] {
+                let open = std::fs::OpenOptions::new().write(true).open(&file);
+                if let Ok(f) = open {
+                    f.set_modified(old).unwrap();
+                }
+            }
+        }
+    }
+
     pub fn open(&self) -> gix::Repository {
         gix::open(&self.main).unwrap()
     }

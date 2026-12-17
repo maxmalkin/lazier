@@ -93,6 +93,7 @@ impl View {
 }
 
 pub fn boot(fix: &Fix, base: &str) -> (Engine, Receiver<Msg>, View) {
+    fix.age();
     let (tx, rx) = channel();
     let engine = Engine::start(tx, &fix.main, Some(base)).expect("start");
     let mut view = View::default();
