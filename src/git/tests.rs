@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{DiffTarget, Req, Resp, display_diff, read, slop, spawn};
+use super::{DiffTarget, Req, Resp, branches, display_diff, read, slop, spawn, sync_state};
 use crate::event::Msg;
 
 /// A repository in a temporary directory. It goes away when the test ends,
@@ -402,4 +402,37 @@ fn a_file_shows_both_diffs_only_when_it_has_staged_changes() {
     repo.write("start.txt", "third\n");
     let (work, staged) = diffs();
     assert!(work.contains("+third") && staged.contains("+second"));
+}
+
+#[test]
+fn the_sync_state_agrees_with_git() {
+    let repo = Repo::new();
+    let sync = || {
+        let (list, upstream) = branches(&repo.dir);
+        match sync_state(&repo.dir, list.first().filter(|b| b.current), upstream) {
+            Resp::Sync { ahead, behind, unpushed, upstream } => {
+                (ahead, behind, unpushed.len(), upstream)
+            }
+            _ => panic!("not a sync state"),
+        }
+    };
+    assert_eq!(sync(), (0, 0, 0, None), "no upstream");
+    repo.git(&["branch", "up"]);
+    repo.git(&["branch", "--quiet", "-u", "up"]);
+    assert_eq!(sync(), (0, 0, 0, Some("up".into())), "level with the upstream");
+    for name in ["a", "b"] {
+        repo.write(name, name);
+        repo.git(&["add", name]);
+        repo.commit(name);
+    }
+    assert_eq!(sync(), (2, 0, 2, Some("up".into())), "two commits to push");
+    let tip = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["reset", "--quiet", "--hard", "HEAD~2"]);
+    repo.git(&["branch", "-f", "up", &tip]);
+    assert_eq!(sync(), (0, 2, 0, Some("up".into())), "two commits to pull");
+    repo.git(&["checkout", "--quiet", "--detach"]);
+    assert_eq!(sync(), (0, 0, 0, None), "a detached HEAD");
+    repo.git(&["checkout", "--quiet", "-"]);
+    repo.git(&["branch", "-D", "up"]);
+    assert_eq!(sync(), (0, 0, 0, None), "the upstream is gone");
 }

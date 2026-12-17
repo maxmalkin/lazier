@@ -2148,7 +2148,7 @@ impl App {
         if files {
             git.send(Req::Status);
         }
-        for req in [Req::Branches, Req::Stashes, Req::Sync, Req::Tags] {
+        for req in [Req::Branches, Req::Stashes, Req::Tags] {
             git.send(req);
         }
         // The log thread walks again only when HEAD moved. A stage or a

@@ -137,8 +137,6 @@ pub enum Req {
         patch: String,
         reverse: bool,
     },
-    /// Read the sync state against the upstream branch.
-    Sync,
     /// Read the full message of a commit, for the reword window.
     ReadMessage {
         id: String,
@@ -387,10 +385,14 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                 // A scan of a few paths is quick, thus it runs here rather
                 // than on a thread of its own.
                 Req::StatusPaths(paths) => read::status_paths(&repo, &paths),
-                Req::Branches => Some(Resp::Branches {
-                    current: read::head_name(&repo),
-                    entries: branches(&worker_root),
-                }),
+                Req::Branches => {
+                    let (entries, upstream) = branches(&worker_root);
+                    let current = entries.first().filter(|b| b.current);
+                    let sync = sync_state(&worker_root, current, upstream);
+                    let current = read::head_name(&repo);
+                    let _ = out.send(Msg::Git(Resp::Branches { current, entries }));
+                    Some(sync)
+                }
                 Req::Stashes => read::stashes(&repo),
                 // A network command can take seconds. Give it its own
                 // thread, thus the other reads do not wait for it.
@@ -412,7 +414,6 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                 Req::ApplyPatch { patch, reverse } => {
                     Some(apply_patch(&worker_root, &patch, reverse))
                 }
-                Req::Sync => Some(sync_state(&worker_root)),
                 Req::Worktrees => Some(Resp::Worktrees(worktrees(&worker_root))),
                 Req::Reflog => Some(Resp::Reflog(reflog(&worker_root))),
                 Req::Tags => read::tags(&repo),
@@ -574,7 +575,9 @@ fn spawn_auto_fetch(root: PathBuf, ev: Out) {
                 continue;
             }
             // The counts come from the refs, thus they are right now.
-            if ev.send(Msg::Git(sync_state(&root))).is_err() {
+            let (list, upstream) = branches(&root);
+            let current = list.first().filter(|b| b.current);
+            if ev.send(Msg::Git(sync_state(&root, current, upstream))).is_err() {
                 return;
             }
         }
@@ -728,18 +731,17 @@ fn apply_patch(root: &PathBuf, patch: &str, reverse: bool) -> Resp {
 
 /// List the local branches, the newest commit first. One call gives the
 /// order, the current branch, and the distance to each upstream branch.
-fn branches(root: &PathBuf) -> Vec<BranchEntry> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
+fn branches(root: &Path) -> (Vec<BranchEntry>, Option<String>) {
+    let out = read_cmd(root)
         .args([
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname:short)\t%(HEAD)\t%(upstream:track)\t%(committerdate:relative)\t%(refname)",
+            "--format=%(refname:short)\t%(HEAD)\t%(upstream:track)\t%(committerdate:relative)\t%(refname)\t%(upstream:short)",
             "refs/heads/",
         ])
         .output();
-    let Ok(out) = out else { return Vec::new() };
+    let Ok(out) = out else { return (Vec::new(), None) };
+    let mut upstream = None;
     let mut list: Vec<BranchEntry> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -748,7 +750,7 @@ fn branches(root: &PathBuf) -> Vec<BranchEntry> {
             let current = parts.next() == Some("*");
             // The track field looks like "[ahead 2, behind 1]" or "[gone]".
             let track = parts.next().unwrap_or("");
-            Some(BranchEntry {
+            let entry = BranchEntry {
                 name,
                 current,
                 ahead: track_count(track, "ahead "),
@@ -756,7 +758,11 @@ fn branches(root: &PathBuf) -> Vec<BranchEntry> {
                 gone: track.contains("gone"),
                 age: short_age(parts.next().unwrap_or("")),
                 remote: parts.next().unwrap_or("").starts_with("refs/remotes/"),
-            })
+            };
+            if entry.current && !entry.gone {
+                upstream = parts.next().filter(|u| !u.is_empty()).map(str::to_string);
+            }
+            Some(entry)
         })
         .collect();
     // The branch you are on goes first. The others keep the recency order.
@@ -764,7 +770,7 @@ fn branches(root: &PathBuf) -> Vec<BranchEntry> {
         let current = list.remove(i);
         list.insert(0, current);
     }
-    list
+    (list, upstream)
 }
 
 /// Who last changed each line of a file. The porcelain form is stable,
@@ -965,31 +971,23 @@ fn track_count(track: &str, word: &str) -> u32 {
 
 // Read ahead/behind counts and the set of commits that are not on the
 // upstream branch. No upstream gives zero counts and an empty set.
-fn sync_state(root: &PathBuf) -> Resp {
-    let run = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+fn sync_state(root: &Path, current: Option<&BranchEntry>, upstream: Option<String>) -> Resp {
+    let Some((branch, upstream)) = current.zip(upstream) else {
+        return Resp::Sync { ahead: 0, behind: 0, unpushed: Default::default(), upstream: None };
     };
-    let (mut behind, mut ahead) = (0, 0);
-    if let Some(out) = run(&["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
-        && let Some((b, a)) = out.trim().split_once('\t')
-    {
-        behind = b.parse().unwrap_or(0);
-        ahead = a.parse().unwrap_or(0);
-    }
-    let unpushed = run(&["rev-list", "--abbrev-commit", "--abbrev=7", "@{upstream}..HEAD"])
-        .map(|out| out.lines().map(|l| l.chars().take(7).collect()).collect())
+    let unpushed = (branch.ahead > 0)
+        .then(|| {
+            let args = ["rev-list", "--abbrev-commit", "--abbrev=7", "@{upstream}..HEAD"];
+            read_cmd(root).args(args).output().ok()
+        })
+        .flatten()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            let out = String::from_utf8_lossy(&o.stdout);
+            out.lines().map(|l| l.chars().take(7).collect()).collect()
+        })
         .unwrap_or_default();
-    let upstream = run(&["rev-parse", "--abbrev-ref", "@{upstream}"])
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    Resp::Sync { ahead, behind, unpushed, upstream }
+    Resp::Sync { ahead: branch.ahead, behind: branch.behind, unpushed, upstream: Some(upstream) }
 }
 
 pub(crate) fn read_cmd(root: &Path) -> Command {
