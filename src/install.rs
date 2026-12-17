@@ -3,7 +3,7 @@
 use crate::agent::hook_events;
 use crate::json::{Json, Kind, Node};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,10 +237,24 @@ fn plan_events(text: &str, hooks: &Node, agent: &str, command: &str) -> Result<P
     Ok(plan)
 }
 
+fn repeated_key(node: &Node) -> Option<&str> {
+    let Kind::Obj(items) = &node.kind else {
+        return None;
+    };
+    let dup = |i: usize, m: &crate::json::Member| items[..i].iter().any(|p| p.key == m.key);
+    items.iter().enumerate().find(|(i, m)| dup(*i, m)).map(|(_, m)| m.key.as_str())
+}
+
 fn plan(text: &str, agent: &str, command: &str) -> Result<Plan, String> {
     let root = Node::parse(text).map_err(|e| format!("the file does not parse as JSON: {e}"))?;
     if !matches!(root.kind, Kind::Obj(_)) {
         return Err("the top level of the file is not a JSON object".to_string());
+    }
+    if let Some(key) = repeated_key(&root) {
+        return Err(format!("the key \"{key}\" appears twice at the top level"));
+    }
+    if let Some(key) = root.member("hooks").and_then(repeated_key) {
+        return Err(format!("the key \"{key}\" appears twice inside \"hooks\""));
     }
     match root.member("hooks") {
         Some(hooks) => plan_events(text, hooks, agent, command),
@@ -278,17 +292,59 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn write_safely(path: &Path, existed: bool, text: &str) -> Result<(), String> {
+fn tmp_path(path: &Path) -> PathBuf {
+    sibling(path, &format!(".lazier-tmp-{}", std::process::id()))
+}
+
+fn create_tmp(tmp: &Path, mode: Option<u32>) -> io::Result<fs::File> {
+    let _ = fs::remove_file(tmp);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    options.open(tmp)
+}
+
+fn file_mode(meta: &fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(meta.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+fn write_safely(path: &Path, text: &str) -> Result<(), String> {
     let fail = |what: &str, e: io::Error| format!("cannot {what} {}: {e}", path.display());
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| fail("create the folder of", e))?;
     }
-    if existed {
-        fs::copy(path, sibling(path, ".lazier-bak")).map_err(|e| fail("back up", e))?;
+    let old = fs::metadata(path).ok();
+    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
+        return Err(format!(
+            "{} is read-only; make it writable or edit it by hand",
+            path.display()
+        ));
     }
-    let tmp = sibling(path, ".lazier-tmp");
-    fs::write(&tmp, text).map_err(|e| fail("write", e))?;
-    if let Ok(meta) = fs::metadata(path) {
+    let bak = sibling(path, ".lazier-bak");
+    if old.is_some() && !bak.exists() {
+        fs::copy(path, &bak).map_err(|e| fail("back up", e))?;
+    }
+    let tmp = tmp_path(path);
+    let mut file =
+        create_tmp(&tmp, old.as_ref().and_then(file_mode)).map_err(|e| fail("write", e))?;
+    file.write_all(text.as_bytes()).map_err(|e| fail("write", e))?;
+    drop(file);
+    if let Some(meta) = &old {
         let _ = fs::set_permissions(&tmp, meta.permissions());
     }
     fs::rename(&tmp, path).map_err(|e| {
@@ -327,7 +383,7 @@ pub fn install(agent: &str, path: &Path, command: &str) -> Result<Outcome, Strin
         (apply(old_text, edits), added, notes)
     };
     Json::parse(&text).map_err(|e| format!("internal error, nothing written: {e}"))?;
-    write_safely(&path, old.is_some(), &text)?;
+    write_safely(&path, &text)?;
     Ok(Outcome::Added { events, notes })
 }
 
@@ -388,7 +444,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         check_all_events("claude", &text, CMD);
         assert!(!sibling(&path, ".lazier-bak").exists());
-        assert!(!sibling(&path, ".lazier-tmp").exists());
+        assert!(!tmp_path(&path).exists());
         assert_eq!(text, hooks_json("claude", CMD));
     }
 
@@ -506,6 +562,9 @@ mod tests {
             "{\"hooks\": {\"Stop\": [1]}}",
             "{\"hooks\": {\"Stop\": [{\"hooks\": {}}]}}",
             "\u{feff}{}",
+            "{\"a\":1,\"a\":2}",
+            "{\"hooks\":{\"Stop\":[]},\"hooks\":{\"Notification\":[]}}",
+            "{\"hooks\":{\"Stop\":[],\"Stop\":[]}}",
         ];
         for old in bad {
             let path = file_with("refuse", old);
@@ -513,7 +572,7 @@ mod tests {
             assert!(!err.is_empty());
             assert_eq!(fs::read_to_string(&path).unwrap(), old, "{old:?}");
             assert!(!sibling(&path, ".lazier-bak").exists());
-            assert!(!sibling(&path, ".lazier-tmp").exists());
+            assert!(!tmp_path(&path).exists());
         }
     }
 
@@ -699,5 +758,77 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         install("claude", &path, CMD).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn names_the_repeated_key() {
+        let path = file_with("dup", "{\"hooks\":{},\"x\":1,\"hooks\":{}}");
+        let err = install("claude", &path, CMD).unwrap_err();
+        assert!(err.contains("\"hooks\"") && err.contains("twice"), "{err}");
+        let path = file_with("dup2", "{\"hooks\":{\"Stop\":[],\"Stop\":[]}}");
+        assert!(install("claude", &path, CMD).unwrap_err().contains("inside"));
+    }
+
+    #[test]
+    fn keeps_the_first_backup() {
+        let old = "{\"a\":1}";
+        let path = file_with("firstbak", old);
+        install("claude", &path, CMD).unwrap();
+        let mid = fs::read_to_string(&path).unwrap();
+        assert_ne!(mid, old);
+        fs::write(&path, mid.replace("\"a\":1", "\"a\":2")).unwrap();
+        install("codex", &path, "/opt/bin/lazier hook codex").unwrap();
+        assert_eq!(fs::read_to_string(sibling(&path, ".lazier-bak")).unwrap(), old);
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_read_only_file() {
+        let path = file_with("readonly", "{\"a\":1}");
+        set_mode(&path, 0o444);
+        let err = install("claude", &path, CMD).unwrap_err();
+        assert!(err.contains("read-only"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+        assert!(!sibling(&path, ".lazier-bak").exists());
+        assert!(!tmp_path(&path).exists());
+        assert_eq!(install("claude", &path, CMD).unwrap_err(), err);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_read_only_backup_does_not_block() {
+        let path = file_with("stalebak", "{\"a\":1}");
+        let bak = sibling(&path, ".lazier-bak");
+        fs::write(&bak, "old backup").unwrap();
+        set_mode(&bak, 0o444);
+        install("claude", &path, CMD).unwrap();
+        check_all_events("claude", &fs::read_to_string(&path).unwrap(), CMD);
+        assert_eq!(fs::read_to_string(&bak).unwrap(), "old backup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temp_file_has_the_old_mode_from_the_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("tmpmode");
+        let tmp = dir.join("t");
+        let file = create_tmp(&tmp, Some(0o600)).unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(create_tmp(&tmp, Some(0o600)).is_ok());
+        let path = dir.join("s.json");
+        fs::write(&path, "{}").unwrap();
+        set_mode(&path, 0o600);
+        install("claude", &path, CMD).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(sibling(&path, ".lazier-bak")).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }
