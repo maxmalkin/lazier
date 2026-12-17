@@ -64,9 +64,6 @@ pub fn stats(r: &Row, rowh: u16) -> Vec<Span<'static>> {
 
 fn row_lines(m: &Model, r: &Row, w: usize, rowh: u16, marks: &Marks) -> Vec<Line<'static>> {
     let kind = r.kind(m.now);
-    if let Some(edge) = r.seen_edge(m.now) {
-        marks.edge(edge);
-    }
     let age_text = age(marks, r.last_t(), m.now);
     let (flag, flag_color) = data::flag(m, r);
     let tag = bold(format!(" {} ", r.tag), Color::White);

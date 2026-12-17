@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use super::types::RowId;
 
 pub const RECENT_SECS: u64 = 30;
+const BUSY: &str =
+    "the agent works or waits; if it stopped, run `lazier report done` in that worktree";
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
@@ -38,7 +40,7 @@ fn shared_refusal(f: &Facts) -> Option<String> {
         return say("this is the base branch");
     }
     if f.busy {
-        return say("the agent works or waits");
+        return say(BUSY);
     }
     if f.dirty {
         return say("the worktree has uncommitted changes");
@@ -85,7 +87,7 @@ pub fn refuse_remove(f: &Facts, force: bool) -> Option<Refusal> {
         return hard("this is the main worktree");
     }
     if f.busy {
-        return hard("the agent works or waits");
+        return hard(BUSY);
     }
     if f.dirty && !force {
         return soft("the worktree has uncommitted changes");
@@ -245,7 +247,7 @@ mod tests {
     #[test]
     fn land_refuses_a_busy_agent() {
         let f = Facts { busy: true, ..ready() };
-        assert_eq!(refuse_land(&f).as_deref(), Some("the agent works or waits"));
+        assert_eq!(refuse_land(&f).as_deref(), Some(BUSY));
         assert!(refuse_rebase(&f).is_some());
     }
 

@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use super::agent_log::{AgentLog, Kind};
 use super::cache::Cache;
 use super::lines::{conflict_lines, parse_diff};
-use super::time::SEEN_SECS;
+use super::time::{SEEN_SECS, STUCK_SECS};
 use crate::agent::{self, Event};
 use crate::event::Msg;
 use crate::git::slop::{
@@ -122,13 +122,21 @@ impl Row {
 
     pub fn kind(&self, now: u64) -> Kind {
         if let Some(state) = self.log.state() {
-            return Kind::of(state);
+            let stuck = state == crate::agent::State::Working && self.stuck_edge() <= now;
+            return if stuck { Kind::Idle } else { Kind::of(state) };
         }
         let seen = self.file_change();
         if seen > 0 && now.saturating_sub(seen) < SEEN_SECS { Kind::Working } else { Kind::Idle }
     }
 
-    pub fn seen_edge(&self, now: u64) -> Option<u64> {
+    fn stuck_edge(&self) -> u64 {
+        self.last_t() + STUCK_SECS
+    }
+
+    pub fn next_edge(&self, now: u64) -> Option<u64> {
+        if self.log.state() == Some(crate::agent::State::Working) {
+            return Some(self.stuck_edge()).filter(|at| *at > now);
+        }
         let seen = self.file_change();
         let seen_only = self.log.state().is_none() && seen > 0;
         (seen_only && now.saturating_sub(seen) < SEEN_SECS).then_some(seen + SEEN_SECS)

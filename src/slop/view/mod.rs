@@ -28,6 +28,7 @@ pub fn render(frame: &mut Frame, m: &Model, marks: &Marks) {
         Screen::Agents => agents::render(frame, m, marks),
     }
     frame.render_widget(Paragraph::new(bar(m, c.bar.width as usize)), c.bar);
+    m.rows.iter().filter_map(|r| r.next_edge(m.now)).for_each(|at| marks.edge(at));
     overlay::render(frame, c.body, m);
     ui::fix_emoji(frame);
 }

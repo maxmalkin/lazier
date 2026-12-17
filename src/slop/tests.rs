@@ -66,13 +66,38 @@ fn the_selection_follows_the_row_when_the_order_changes() {
 fn a_seen_row_is_working_for_a_minute() {
     let mut m = sample();
     assert_eq!(m.row(6).unwrap().kind(NOW), Kind::Working);
-    assert_eq!(m.row(6).unwrap().seen_edge(NOW), Some(NOW - 40 + 60));
+    assert_eq!(m.row(6).unwrap().next_edge(NOW), Some(NOW - 40 + 60));
     assert_eq!(m.row(6).unwrap().kind(NOW + 20), Kind::Idle);
     assert_eq!(m.row(6).unwrap().kind(NOW + 19), Kind::Working);
     assert_eq!(m.row(6).unwrap().source(), "seen");
     assert_eq!(m.row(2).unwrap().source(), "hook");
     m.tick(NOW + 100);
     assert_eq!(m.sorted().map(|r| r.id()).collect::<Vec<_>>(), [2, 3, 4, 5, 6, 1, 7]);
+}
+
+#[test]
+fn a_working_state_with_no_news_turns_idle_after_fifteen_minutes() {
+    let mut m = sample();
+    let last = m.row(5).unwrap().last_t();
+    let r = m.row(5).unwrap();
+    assert_eq!(r.kind(last + 899), Kind::Working);
+    assert_eq!(r.next_edge(last + 899), Some(last + 900));
+    assert_eq!(r.kind(last + 900), Kind::Idle);
+    assert_eq!(r.next_edge(last + 900), None);
+    assert!(!m.row(5).unwrap().kind(last + 900).busy());
+    m.take_events(5, vec![ev(0, Some(crate::agent::State::Working), "codex", "report", "go")]);
+
+    assert_eq!(m.row(5).unwrap().kind(last + 900), Kind::Working);
+    assert_eq!(m.row(2).unwrap().kind(NOW + 86400), Kind::Waiting);
+}
+
+#[test]
+fn a_stuck_working_row_wakes_the_loop_at_the_deadline() {
+    let mut m = sample();
+    let last = m.row(5).unwrap().last_t();
+    m.now = last + 880;
+    let marks = marks_of(&mut m, 160, 45);
+    assert!(marks.next(m.now).is_some_and(|s| s <= 20));
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 pub const SEEN_SECS: u64 = 60;
+pub const STUCK_SECS: u64 = 15 * 60;
 pub const SPARK_CELLS: usize = 10;
 const GLYPHS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
