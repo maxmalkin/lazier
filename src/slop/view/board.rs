@@ -4,9 +4,10 @@ use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 
 use super::common::{
-    Table, age, badge, badge_span, bold, dim, fg, lr, pad, rows_panel, text_panel,
+    Table, age, badge, badge_span, bold, dim, fg, lr, pad, rows_panel, text_panel, text_slices,
+    window,
 };
-use super::data::{self, Item, clash_lines, glyph_color};
+use super::data::{self, Item, clash_line, clash_refs, glyph_color};
 use crate::git::slop::{FileChange, RowId};
 use crate::slop::layout::{self, Pane};
 use crate::slop::model::{Model, Row};
@@ -112,11 +113,24 @@ fn activity(frame: &mut Frame, p: Pane, m: &Model, marks: &Marks, on: bool) {
     let Some(r) = m.row(m.selected) else {
         return text_panel(frame, p.rect, "[2]─Activity", on, &[], 0);
     };
-    let w = p.rect.width.saturating_sub(2) as usize;
-    let lines: Vec<Line<'static>> =
-        data::activity(m, r).iter().map(|it| item_line(it, w, m.now, marks)).collect();
     let title = format!("[2]─Activity─{}", r.name());
-    text_panel(frame, p.rect, &title, on, &lines, m.scroll[2]);
+    item_panel(frame, p.rect, &title, on, &data::activity(m, r), m, marks);
+}
+
+pub fn item_panel(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    on: bool,
+    items: &[Item],
+    m: &Model,
+    marks: &Marks,
+) {
+    let w = area.width.saturating_sub(2) as usize;
+    let (at, h) = window(items.len(), area, m.scroll[2]);
+    let lines: Vec<Line<'static>> =
+        items.iter().skip(at).take(h).map(|it| item_line(it, w, m.now, marks)).collect();
+    text_panel(frame, area, title, on, &lines, 0);
 }
 
 pub fn file_line(f: &FileChange, also: &[String], w: usize) -> Line<'static> {
@@ -148,39 +162,61 @@ fn changes(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
     });
 }
 
-pub fn diff_lines(m: &Model, id: RowId, split: bool) -> Vec<Line<'static>> {
-    let Some(r) = m.row(id) else { return Vec::new() };
-    let mut out = vec![Line::from(dim(data::note_of(m, r)))];
+pub struct DiffText<'a> {
+    pub head: Vec<Line<'static>>,
+    pub body: &'a [Line<'static>],
+}
+
+impl DiffText<'_> {
+    pub fn len(&self) -> usize {
+        self.head.len() + self.body.len()
+    }
+}
+
+pub fn diff_text(m: &Model, id: RowId, split: bool) -> DiffText<'_> {
+    let Some(r) = m.row(id) else { return DiffText { head: Vec::new(), body: &[] } };
+    let mut head = Vec::new();
+    if !split {
+        head.push(Line::from(dim(data::note_of(m, r))));
+    }
     if r.meta.prunable {
-        out.push(Line::from(fg(data::GONE, Color::Red)));
-        return out;
+        head.push(Line::from(fg(data::GONE, Color::Red)));
+        return DiffText { head, body: &[] };
     }
     let Some(path) = m.picked_file(id) else {
-        out.push(Line::from(dim("no changes against the base")));
-        return out;
+        head.push(Line::from(dim("no changes against the base")));
+        return DiffText { head, body: &[] };
     };
     match m.diff.get(&(id, path, split)) {
-        Some(d) => out.extend(d.vs_base.iter().cloned()),
-        None => out.push(Line::from(dim("loading…"))),
+        Some(d) if split => DiffText { head, body: &d.split },
+        Some(d) => DiffText { head, body: &d.vs_base },
+        None => {
+            head.push(Line::from(dim("loading…")));
+            DiffText { head, body: &[] }
+        }
     }
-    out
 }
 
 fn diff(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
     let path = m.picked_file(m.selected).unwrap_or_default();
     let title = format!("[0]─Diff─{path}");
-    let lines = diff_lines(m, m.selected, false);
-    text_panel(frame, p.rect, &title, on, &lines, m.scroll[0]);
+    let d = diff_text(m, m.selected, false);
+    text_slices(frame, p.rect, &title, on, &[&d.head, d.body], m.scroll[0]);
 }
 
 fn clashes(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
-    let mut lines = grid_lines(m, p.rect.width.saturating_sub(2) as usize);
-    lines.push(Line::default());
-    for c in clash_lines(m) {
+    let mut head = grid_lines(m, p.rect.width.saturating_sub(2) as usize);
+    head.push(Line::default());
+    let total = head.len() + data::clash_count(m);
+    let (at, h) = window(total, p.rect, m.scroll[4]);
+    let mut lines: Vec<Line<'static>> = head.iter().skip(at).take(h).cloned().collect();
+    let room = h.saturating_sub(lines.len());
+    for c in clash_refs(m).skip(at.saturating_sub(head.len())).take(room) {
+        let c = clash_line(m, c);
         let color = if c.base { Color::Red } else { Color::LightYellow };
         lines.push(Line::from(vec![fg(pad(&c.pair, 9), color), Span::raw(c.file)]));
     }
-    text_panel(frame, p.rect, "[4]─Clashes", on, &lines, m.scroll[4]);
+    text_panel(frame, p.rect, "[4]─Clashes", on, &lines, 0);
 }
 
 pub fn grid_lines(m: &Model, width: usize) -> Vec<Line<'static>> {

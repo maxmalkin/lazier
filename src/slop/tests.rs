@@ -1200,3 +1200,70 @@ fn only_the_newest_fifty_sessions_are_kept() {
     assert!(log.sessions.iter().any(|s| s.id == "s079"));
     assert!(log.sessions.iter().all(|s| s.id != "s000"));
 }
+
+#[test]
+fn a_mouse_move_does_not_redraw_or_change_anything() {
+    let mut m = sample();
+    let before = (m.selected, m.focus, m.scroll);
+    for kind in [
+        MouseEventKind::Moved,
+        MouseEventKind::Up(MouseButton::Left),
+        MouseEventKind::Drag(MouseButton::Left),
+        MouseEventKind::Down(MouseButton::Right),
+    ] {
+        let ev = MouseEvent { kind, column: 10, row: 10, modifiers: KeyModifiers::NONE };
+        assert!(!m.update(Msg::Mouse(ev)), "{kind:?}");
+    }
+    assert_eq!(before, (m.selected, m.focus, m.scroll));
+    let ev = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 5,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(m.update(Msg::Mouse(ev)));
+}
+
+#[test]
+fn the_clash_count_matches_the_clash_lines() {
+    let m = sample();
+    let lines = super::view::clash_count_pair(&m);
+    assert_eq!(lines.0, lines.1);
+    assert_eq!(lines.0, 6);
+}
+
+#[test]
+fn the_clash_pane_scrolls_through_a_long_list() {
+    let mut m = sample();
+    m.area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let paths: Vec<String> = (0..60).map(|i| format!("src/file{i:02}.rs")).collect();
+    let over = crate::git::slop::Overlap { a: 2, b: 5, paths };
+    m.update(Msg::Slop(crate::git::slop::SlopMsg::Overlap(vec![over])));
+    let top = screen_text(&mut m, 160, 45);
+    assert!(top.contains("file00.rs") && !top.contains("file59.rs"));
+    m.focus = 4;
+    for _ in 0..100 {
+        key(&mut m, 'j');
+    }
+    let low = screen_text(&mut m, 160, 45);
+    assert!(low.contains("file59.rs"), "{low}");
+    assert!(!low.contains("file00.rs"));
+}
+
+#[test]
+fn hidden_labels_do_not_set_the_deadline() {
+    let mut m = sample();
+    let mut items = vec![];
+    for i in 0..3u64 {
+        items.push(super::view::Item::at(NOW - 3 - i, "new"));
+    }
+    for i in 0..100u64 {
+        items.push(super::view::Item::at(NOW - 200_000 - i * 100, "old"));
+    }
+    m.scroll[2] = 0;
+    let shown = super::view::item_deadline(&m, &items, 200);
+    m.scroll[2] = 3;
+    let hidden = super::view::item_deadline(&m, &items, 200);
+    assert_eq!(shown, Some(1));
+    assert!(hidden.is_none_or(|s| s > 60), "{hidden:?}");
+}

@@ -23,6 +23,13 @@ pub fn glyph_color(g: char) -> Color {
     }
 }
 
+#[cfg(test)]
+impl Item {
+    pub fn at(t: u64, text: &str) -> Item {
+        Item { t, glyph: '✎', text: text.to_string(), src: "t".to_string() }
+    }
+}
+
 pub fn activity(m: &Model, r: &Row) -> Vec<Item> {
     let mut items: Vec<Item> = r
         .log
@@ -104,27 +111,42 @@ pub struct ClashLine {
     pub base: bool,
 }
 
-pub fn clash_lines(m: &Model) -> Vec<ClashLine> {
+pub struct ClashRef<'a> {
+    a: RowId,
+    b: RowId,
+    base: bool,
+    file: &'a str,
+}
+
+pub fn clash_refs(m: &Model) -> impl Iterator<Item = ClashRef<'_>> {
+    let pairs = m
+        .overlaps
+        .iter()
+        .flat_map(|o| o.paths.iter().map(|p| ClashRef { a: o.a, b: o.b, base: false, file: p }));
+    let bases = m.sorted().flat_map(|r| {
+        r.conflicts().iter().map(|p| ClashRef { a: r.id(), b: 0, base: true, file: p })
+    });
+    pairs.chain(bases)
+}
+
+pub fn clash_count(m: &Model) -> usize {
+    let pairs: usize = m.overlaps.iter().map(|o| o.paths.len()).sum();
+    pairs + m.rows.iter().map(|r| r.conflicts().len()).sum::<usize>()
+}
+
+pub fn clash_line(m: &Model, c: ClashRef<'_>) -> ClashLine {
     let tag = |id: RowId| m.row(id).map_or('?', |r| r.tag);
-    let mut out = Vec::new();
-    let mut overlaps: Vec<_> = m.overlaps.iter().collect();
-    overlaps.sort_by_key(|o| (o.a, o.b));
-    for o in overlaps {
-        for p in &o.paths {
-            let pair = format!("{}×{}", tag(o.a), tag(o.b));
-            out.push(ClashLine { pair, file: p.clone(), base: false });
-        }
-    }
-    for r in m.sorted() {
-        for p in r.conflicts() {
-            out.push(ClashLine {
-                pair: format!("{}→{}", r.tag, m.base.name),
-                file: p.clone(),
-                base: true,
-            });
-        }
-    }
-    out
+    let pair = if c.base {
+        format!("{}→{}", tag(c.a), m.base.name)
+    } else {
+        format!("{}×{}", tag(c.a), tag(c.b))
+    };
+    ClashLine { pair, file: c.file.to_string(), base: c.base }
+}
+
+#[cfg(test)]
+pub fn clash_lines(m: &Model) -> Vec<ClashLine> {
+    clash_refs(m).map(|c| clash_line(m, c)).collect()
 }
 
 pub fn agents_count(m: &Model) -> usize {

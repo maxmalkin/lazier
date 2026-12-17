@@ -107,13 +107,30 @@ pub fn text_panel(
     lines: &[Line<'static>],
     scroll: usize,
 ) {
+    text_slices(frame, area, title, focused, &[lines], scroll);
+}
+
+pub fn text_slices(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    focused: bool,
+    parts: &[&[Line<'static>]],
+    scroll: usize,
+) {
     let b = block(title, focused);
     let inner = b.inner(area);
     frame.render_widget(b, area);
-    let at = scroll.min(max_scroll(lines.len(), area));
+    let total: usize = parts.iter().map(|p| p.len()).sum();
+    let at = scroll.min(max_scroll(total, area));
     let shown: Vec<Line<'static>> =
-        lines.iter().skip(at).take(inner.height as usize).cloned().collect();
+        parts.iter().flat_map(|p| p.iter()).skip(at).take(inner.height as usize).cloned().collect();
     frame.render_widget(Paragraph::new(shown), inner);
+}
+
+pub fn window(len: usize, area: Rect, scroll: usize) -> (usize, usize) {
+    let h = Block::bordered().inner(area).height as usize;
+    (scroll.min(len.saturating_sub(h)), h)
 }
 
 pub fn wrapped_panel(

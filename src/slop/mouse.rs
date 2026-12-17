@@ -12,28 +12,29 @@ fn inside(r: Rect, x: u16, y: u16) -> bool {
 }
 
 impl Model {
-    pub fn on_mouse(&mut self, ev: MouseEvent) {
+    pub fn on_mouse(&mut self, ev: MouseEvent) -> bool {
         let dir = match ev.kind {
             MouseEventKind::ScrollUp => -1,
             MouseEventKind::ScrollDown => 1,
             MouseEventKind::Down(MouseButton::Left) => 0,
-            _ => return,
+            _ => return false,
         };
         if let Overlay::Help(at) = self.overlay {
             self.overlay = Overlay::Help(at.saturating_add_signed(dir * WHEEL_LINES));
-            return;
+            return true;
         }
         if !matches!(self.overlay, Overlay::None) {
-            return;
+            return false;
         }
         let Some(p) = layout::panes(self).into_iter().find(|p| inside(p.rect, ev.column, ev.row))
         else {
-            return;
+            return false;
         };
         match dir {
             0 => self.click(p, ev.row),
             d => self.wheel(p, d),
         }
+        true
     }
 
     fn click(&mut self, p: Pane, y: u16) {

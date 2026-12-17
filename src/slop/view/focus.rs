@@ -4,8 +4,10 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use super::board::item_line;
-use super::common::{Table, age, badge, bold, dim, fg, lr, rows_panel, text_panel};
+use super::board::item_panel;
+use super::common::{
+    Table, age, badge, bold, dim, fg, lr, rows_panel, text_panel, text_slices, window,
+};
 use super::data::{self, also};
 use crate::agent::State;
 use crate::git::slop::{FileChange, RowId};
@@ -149,10 +151,11 @@ fn session_lines(s: &Session, w: usize, now: u64, marks: &Marks) -> Vec<Line<'st
 
 fn agents(frame: &mut Frame, p: Pane, r: &Row, marks: &Marks, on: bool, now: u64) {
     let w = p.rect.width.saturating_sub(2) as usize;
+    let (_, h) = window(r.log.sessions.len(), p.rect, 0);
     let mut sessions: Vec<&Session> = r.log.sessions.iter().collect();
     sessions.sort_by_key(|s| std::cmp::Reverse(s.last));
     let mut lines: Vec<Line<'static>> =
-        sessions.iter().flat_map(|s| session_lines(s, w, now, marks)).collect();
+        sessions.iter().take(h / 3 + 1).flat_map(|s| session_lines(s, w, now, marks)).collect();
     if lines.is_empty() {
         lines.push(Line::from(dim("no agent events here: the state comes from file changes")));
     }
@@ -160,17 +163,16 @@ fn agents(frame: &mut Frame, p: Pane, r: &Row, marks: &Marks, on: bool, now: u64
 }
 
 fn timeline(frame: &mut Frame, p: Pane, m: &Model, r: &Row, marks: &Marks, on: bool) {
-    let w = p.rect.width.saturating_sub(2) as usize;
-    let lines: Vec<Line<'static>> =
-        data::activity(m, r).iter().map(|it| item_line(it, w, m.now, marks)).collect();
-    text_panel(frame, p.rect, "[2]─Timeline", on, &lines, m.scroll[2]);
+    item_panel(frame, p.rect, "[2]─Timeline", on, &data::activity(m, r), m, marks);
 }
 
 fn commits(frame: &mut Frame, p: Pane, m: &Model, r: &Row, marks: &Marks, on: bool) {
     let w = p.rect.width.saturating_sub(2) as usize;
     let list = m.commits_of(r.id()).map(Vec::as_slice).unwrap_or(&[]);
+    let (_, h) = window(list.len(), p.rect, 0);
     let lines: Vec<Line<'static>> = list
         .iter()
+        .take(h)
         .map(|c| {
             let left = vec![
                 fg("● ", Color::Magenta),
@@ -216,40 +218,9 @@ fn files(frame: &mut Frame, p: Pane, m: &Model, r: &Row, on: bool) {
     rows_panel(frame, p.rect, &t, &|i, w| vec![file_row(&list[i], &also(m, id, &list[i].path), w)]);
 }
 
-pub fn diff_lines(m: &Model, id: RowId) -> Vec<Line<'static>> {
-    let Some(r) = m.row(id) else { return Vec::new() };
-    if r.meta.prunable {
-        return vec![Line::from(fg(data::GONE, Color::Red))];
-    }
-    let Some(path) = m.picked_file(id) else {
-        return vec![Line::from(dim("no changes against the base"))];
-    };
-    let Some(d) = m.diff.get(&(id, path, true)) else {
-        return vec![Line::from(dim("loading…"))];
-    };
-    let head =
-        r.summary.as_ref().map(|s| s.head.chars().take(7).collect::<String>()).unwrap_or_default();
-    let mut out = Vec::new();
-    if !d.committed.is_empty() {
-        out.push(Line::from(bold(
-            format!("── committed on {} ({head}) ──", r.name()),
-            Color::DarkGray,
-        )));
-        out.extend(d.committed.iter().cloned());
-        out.push(Line::default());
-    }
-    if !d.work.is_empty() {
-        out.push(Line::from(bold("── work tree, not committed ──", Color::DarkGray)));
-        out.extend(d.work.iter().cloned());
-    }
-    if out.is_empty() {
-        out.push(Line::from(dim("no diff for this file")));
-    }
-    out
-}
-
 fn diff(frame: &mut Frame, p: Pane, m: &Model, id: RowId, on: bool) {
     let path = m.picked_file(id).unwrap_or_default();
-    let lines = diff_lines(m, id);
-    text_panel(frame, p.rect, &format!("[0]─Diff─{path}"), on, &lines, m.scroll[0]);
+    let d = super::board::diff_text(m, id, true);
+    let title = format!("[0]─Diff─{path}");
+    text_slices(frame, p.rect, &title, on, &[&d.head, d.body], m.scroll[0]);
 }

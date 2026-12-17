@@ -80,7 +80,7 @@ pub fn base_text(m: &Model) -> String {
 fn board_header(m: &Model, room: usize) -> Vec<Span<'static>> {
     let sep = || Span::raw("  ");
     let need = data::need_count(m);
-    let clashes = data::clash_lines(m).len();
+    let clashes = data::clash_count(m);
     let clash_color = if clashes > 0 { Color::Red } else { Color::DarkGray };
     let mut v = vec![dim("base "), fg(base_text(m), Color::Magenta), sep()];
     v.push(Span::raw(format!("{} agents", data::agents_count(m))));
@@ -177,6 +177,22 @@ fn bar(m: &Model, width: usize) -> Line<'static> {
 }
 
 #[cfg(test)]
+pub use data::Item;
+#[cfg(test)]
+pub fn item_deadline(m: &Model, items: &[Item], rows: u16) -> Option<u64> {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let marks = Marks::default();
+    let mut t = Terminal::new(TestBackend::new(80, rows.min(40))).unwrap();
+    let area = Rect::new(0, 0, 80, 8);
+    t.draw(|f| board::item_panel(f, area, "t", false, items, m, &marks)).unwrap();
+    marks.next(m.now)
+}
+#[cfg(test)]
+pub fn clash_count_pair(m: &Model) -> (usize, usize) {
+    (data::clash_count(m), data::clash_lines(m).len())
+}
+#[cfg(test)]
 pub use agents::hook_lines_for_test;
 #[cfg(test)]
 pub fn grid_lines_for_test(m: &Model, width: usize) -> Vec<String> {
@@ -216,23 +232,15 @@ pub fn list_hit(m: &Model, panel: u8, area: Rect, y: u16) -> Option<usize> {
 
 pub fn panel_len(m: &Model, panel: u8) -> usize {
     match (m.screen, panel) {
-        (Screen::Board, 0) => board::diff_lines(m, m.selected, false).len(),
+        (Screen::Board, 0) => board::diff_text(m, m.selected, false).len(),
         (Screen::Board, 2) => m.row(m.selected).map_or(0, |r| data::activity(m, r).len()),
-        (Screen::Focus(id), 0) => focus::diff_lines(m, id).len(),
+        (Screen::Focus(id), 0) => board::diff_text(m, id, true).len(),
         (Screen::Focus(id), 2) => m.row(id).map_or(0, |r| data::activity(m, r).len()),
         (Screen::Land, 2) => land::touch_lines(m, &land::land_rows(m)).len(),
         (Screen::Land, 3) => land::conflict_len(m),
         (Screen::Land, 4) => land::brief_len(m),
         (Screen::Agents, 5) => agents::hook_lines(m, false).0.len(),
-        (Screen::Board, 4) => {
-            board::grid_lines(
-                m,
-                layout::find(m, 4).map_or(60, |r| usize::from(r.width.saturating_sub(2))),
-            )
-            .len()
-                + 1
-                + data::clash_lines(m).len()
-        }
+        (Screen::Board, 4) => m.rows.len() + 2 + data::clash_count(m),
         _ => 0,
     }
 }

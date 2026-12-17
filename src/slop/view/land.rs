@@ -2,7 +2,9 @@ use ratatui::Frame;
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 
-use super::common::{Table, badge, bold, dim, fg, pad, rows_panel, text_panel, wrapped_panel};
+use super::common::{
+    Table, badge, bold, dim, fg, pad, rows_panel, text_panel, text_slices, wrapped_panel,
+};
 use crate::git::slop::{Merge, RowId};
 use crate::slop::agent_log::Kind;
 use crate::slop::layout::{self, Pane};
@@ -250,15 +252,23 @@ fn conflict(frame: &mut Frame, p: Pane, m: &Model, rows: &[LandRow], on: bool) {
         Some(f) => format!("[3]─Conflict─{} into {}─{f}", r.name(), m.base.name),
         None => "[3]─Conflict".to_string(),
     };
-    let lines: Vec<Line<'static>> = match path.and_then(|f| m.conflict.get(&(r.id(), f))) {
-        Some(Some(lines)) => lines.clone(),
-        Some(None) => vec![Line::from(dim("the merge result is not available"))],
-        None if r.conflicts().is_empty() => {
-            vec![Line::from(dim(format!("{} has no clash with {}", r.name(), m.base.name)))]
+    let mut note = Vec::new();
+    let body: &[Line<'static>] = match path.and_then(|f| m.conflict.get(&(r.id(), f))) {
+        Some(Some(lines)) => lines,
+        Some(None) => {
+            note.push(Line::from(dim("the merge result is not available")));
+            &[]
         }
-        None => vec![Line::from(dim("loading…"))],
+        None if r.conflicts().is_empty() => {
+            note.push(Line::from(dim(format!("{} has no clash with {}", r.name(), m.base.name))));
+            &[]
+        }
+        None => {
+            note.push(Line::from(dim("loading…")));
+            &[]
+        }
     };
-    text_panel(frame, p.rect, &title, on, &lines, m.scroll[3]);
+    text_slices(frame, p.rect, &title, on, &[&note, body], m.scroll[3]);
 }
 
 pub fn brief_lines(m: &Model, id: Option<RowId>) -> Vec<Line<'static>> {

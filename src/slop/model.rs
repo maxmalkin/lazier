@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use ratatui::layout::Rect;
-use ratatui::text::Line;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 
 use super::agent_log::{AgentLog, Kind};
 use super::cache::Cache;
@@ -171,8 +172,7 @@ impl Row {
 
 pub struct DiffView {
     pub vs_base: Vec<Line<'static>>,
-    pub committed: Vec<Line<'static>>,
-    pub work: Vec<Line<'static>>,
+    pub split: Vec<Line<'static>>,
 }
 
 pub type DiffKey = (RowId, String, bool);
@@ -381,7 +381,8 @@ impl Model {
                 self.on_key(key)
             }
             Msg::Key(_) => return false,
-            Msg::Mouse(m) => self.on_mouse(m),
+            Msg::Mouse(m) if !self.on_mouse(m) => return false,
+            Msg::Mouse(_) => {}
             Msg::Resize => {}
             Msg::Slop(m) => self.on_slop(m),
             Msg::SlopAgent(r) => self.on_agent_read(r),
@@ -398,7 +399,10 @@ impl Model {
             SlopMsg::Rows(metas) => self.apply_rows(metas),
             SlopMsg::Base(b) => self.base = b,
             SlopMsg::Summary(s) => self.apply_summary(*s),
-            SlopMsg::Overlap(v) => self.overlaps = v,
+            SlopMsg::Overlap(mut v) => {
+                v.sort_by_key(|o| (o.a, o.b));
+                self.overlaps = v;
+            }
             SlopMsg::Activity { id, at } => self.apply_activity(id, at),
             SlopMsg::Agent(id) => self.want_read(id),
             SlopMsg::Watch { id, ok } => self.apply_watch(id, ok),
@@ -442,12 +446,39 @@ impl Model {
     }
 
     fn apply_diff(&mut self, r: DiffReply) {
-        let view = DiffView {
-            vs_base: parse_diff(&r.vs_base),
-            committed: parse_diff(&r.committed),
-            work: parse_diff(&r.work),
-        };
+        let split = self.split_lines(&r);
+        let view = DiffView { vs_base: parse_diff(&r.vs_base), split };
         self.diff.fill(r.seq, view);
+    }
+
+    fn split_lines(&self, r: &DiffReply) -> Vec<Line<'static>> {
+        let head = |t: String| {
+            Line::from(Span::styled(
+                t,
+                Style::new().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
+            ))
+        };
+        let (name, short) = self.row(r.id).map_or((String::new(), String::new()), |row| {
+            let id = row.summary.as_ref().map_or("", |s| s.head.as_str());
+            (row.name(), id.chars().take(7).collect())
+        });
+        let mut out = Vec::new();
+        if !r.committed.is_empty() {
+            out.push(head(format!("── committed on {name} ({short}) ──")));
+            out.extend(parse_diff(&r.committed));
+            out.push(Line::default());
+        }
+        if !r.work.is_empty() {
+            out.push(head("── work tree, not committed ──".to_string()));
+            out.extend(parse_diff(&r.work));
+        }
+        if out.is_empty() && !r.vs_base.is_empty() {
+            out.push(Line::from(Span::styled(
+                "no diff for this file",
+                Style::new().fg(Color::DarkGray),
+            )));
+        }
+        out
     }
 
     fn apply_conflict(&mut self, seq: u64, text: Option<String>) {
