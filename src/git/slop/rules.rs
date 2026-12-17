@@ -166,6 +166,14 @@ pub fn tmux_window_args(path: &Path, agent: Option<&str>) -> Vec<String> {
     args
 }
 
+pub fn short(id: &str) -> String {
+    id.chars().take(7).collect()
+}
+
+pub fn inner_root(own: &Path, roots: &[PathBuf], path: &Path) -> bool {
+    roots.iter().any(|r| r != own && r.starts_with(own) && path.starts_with(r))
+}
+
 pub fn under_any(rel: &str, roots: &[String]) -> bool {
     let path = Path::new(rel.trim_end_matches('/'));
     roots.iter().any(|r| path.starts_with(r))

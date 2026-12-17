@@ -3,8 +3,10 @@
 // Watch .git only, not the worktree. A recursive worktree watch makes too
 // many file handles on a large repository. The worktree state refreshes
 // after each command and on the r key.
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 use notify::{RecursiveMode, Watcher};
 
@@ -127,4 +129,183 @@ fn relative_names(root: &Path, paths: Vec<PathBuf>) -> Option<Vec<String>> {
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+const QUIET: Duration = Duration::from_millis(150);
+const MAX_WAIT: Duration = Duration::from_secs(1);
+const SKIPPED_DIRS: [&str; 2] = ["target", "node_modules"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum GitKey {
+    Row(String),
+    Agent(String),
+    Branch(String),
+    Refs,
+    Relist,
+}
+
+pub enum GitEvent {
+    Keys(HashSet<GitKey>),
+    Failed,
+}
+
+pub enum TreeEvent {
+    Changed { names: Option<Vec<String>>, at: u64 },
+    Failed,
+}
+
+fn parts(rel: &Path) -> Vec<&str> {
+    rel.components().filter_map(|c| c.as_os_str().to_str()).collect()
+}
+
+fn row_file(name: &str) -> bool {
+    matches!(
+        name,
+        "HEAD"
+            | "index"
+            | "MERGE_HEAD"
+            | "CHERRY_PICK_HEAD"
+            | "REBASE_HEAD"
+            | "rebase-merge"
+            | "rebase-apply"
+    )
+}
+
+fn inside(name: &str, rest: &[&str]) -> Option<GitKey> {
+    match rest {
+        ["lazier", file, ..] if *file == "agent.jsonl" || *file == "agent.jsonl.1" => {
+            Some(GitKey::Agent(name.to_string()))
+        }
+        [first, ..] if row_file(first) => Some(GitKey::Row(name.to_string())),
+        ["refs", "heads", branch @ ..] if name.is_empty() && !branch.is_empty() => {
+            Some(GitKey::Branch(branch.join("/")))
+        }
+        ["refs", ..] | ["packed-refs"] if name.is_empty() => Some(GitKey::Refs),
+        _ => None,
+    }
+}
+
+pub fn classify(common: &Path, path: &Path) -> Option<GitKey> {
+    let rel = path.strip_prefix(common).ok()?;
+    let parts = parts(rel);
+    if parts.iter().any(|p| p.ends_with(".lock")) {
+        return None;
+    }
+    match parts.as_slice() {
+        ["worktrees"] | ["worktrees", _] | ["worktrees", _, "gitdir"] => Some(GitKey::Relist),
+        ["worktrees", name, rest @ ..] => inside(name, rest),
+        rest => inside("", rest),
+    }
+}
+
+pub fn gather<T>(rx: &Receiver<T>, quiet: Duration, max_wait: Duration, mut take: impl FnMut(T)) {
+    let end = Instant::now() + max_wait;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        match rx.recv_timeout(quiet.min(left)) {
+            Ok(item) => take(item),
+            Err(_) => return,
+        }
+    }
+}
+
+fn start_watch(
+    path: &Path,
+    on: impl Fn(notify::Result<notify::Event>) + Send + 'static,
+) -> Option<notify::RecommendedWatcher> {
+    let mut watcher = notify::recommended_watcher(on).ok()?;
+    watcher.watch(path, RecursiveMode::Recursive).ok()?;
+    Some(watcher)
+}
+
+fn reads_only(ev: &notify::Event) -> bool {
+    matches!(ev.kind, notify::EventKind::Access(_))
+}
+
+pub fn spawn_common(common: PathBuf, sink: impl Fn(GitEvent) -> bool + Send + 'static) {
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel::<GitKey>();
+        let root = common.clone();
+        let watcher = start_watch(&common, move |res| {
+            if let Ok(ev) = res
+                && !reads_only(&ev)
+            {
+                ev.paths.iter().filter_map(|p| classify(&root, p)).for_each(|k| {
+                    let _ = tx.send(k);
+                });
+            }
+        });
+        let Some(_watcher) = watcher else {
+            sink(GitEvent::Failed);
+            return;
+        };
+        while let Ok(first) = rx.recv() {
+            let mut keys = HashSet::from([first]);
+            gather(&rx, QUIET, MAX_WAIT, |k| {
+                keys.insert(k);
+            });
+            if !sink(GitEvent::Keys(keys)) {
+                return;
+            }
+        }
+    });
+}
+
+fn work_path(p: &Path) -> bool {
+    !p.components().any(|c| {
+        let name = c.as_os_str();
+        name == ".git" || SKIPPED_DIRS.iter().any(|d| name == *d)
+    })
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub fn spawn_row(
+    root: PathBuf,
+    skip: impl Fn(&Path) -> bool + Send + 'static,
+    sink: impl Fn(TreeEvent) -> bool + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<PathBuf>>();
+        let watcher = start_watch(&root, move |res| match res {
+            Ok(ev) if reads_only(&ev) => {}
+            Ok(ev) if matches!(ev.kind, notify::EventKind::Other) => {
+                let _ = tx.send(None);
+            }
+            Ok(ev) => {
+                for p in ev.paths.into_iter().filter(|p| work_path(p) && !skip(p)) {
+                    let _ = tx.send(Some(p));
+                }
+            }
+            Err(_) => {
+                let _ = tx.send(None);
+            }
+        });
+        let Some(_watcher) = watcher else {
+            sink(TreeEvent::Failed);
+            return;
+        };
+        while let Ok(first) = rx.recv() {
+            let mut paths: Vec<PathBuf> = first.into_iter().collect();
+            let mut unknown = paths.is_empty();
+            gather(&rx, QUIET, MAX_WAIT, |next| match next {
+                Some(p) if paths.len() <= MAX_PATHS => paths.push(p),
+                _ => unknown = true,
+            });
+            let names = if unknown { None } else { relative_names(&root, paths) };
+            let names = names.map(|mut v| {
+                v.sort();
+                v.dedup();
+                v
+            });
+            if !sink(TreeEvent::Changed { names, at: now_secs() }) {
+                return;
+            }
+        }
+    });
 }
