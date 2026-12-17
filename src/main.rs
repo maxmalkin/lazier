@@ -1,6 +1,7 @@
 mod app;
 mod event;
 mod git;
+mod json;
 mod keys;
 mod tree;
 mod ui;
