@@ -4,7 +4,7 @@ mod detail_tests;
 mod engine;
 #[cfg(test)]
 mod engine_tests;
-mod exec;
+pub(crate) mod exec;
 mod ops;
 #[cfg(test)]
 mod ops_tests;

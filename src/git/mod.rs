@@ -980,10 +980,21 @@ fn sync_state(root: &PathBuf) -> Resp {
     Resp::Sync { ahead, behind, unpushed, upstream }
 }
 
+pub(crate) fn read_cmd(root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "diff.autoRefreshIndex=false", "-C"]).arg(root);
+    cmd
+}
+
+fn header_only(out: &[u8]) -> bool {
+    out.starts_with(b"diff --git ") && out.iter().filter(|b| **b == b'\n').count() == 1
+}
+
 fn display_diff(root: &PathBuf, target: &DiffTarget) -> (String, String) {
     // `diff --no-index` reports a difference with exit code one, thus the
     // output counts whenever there is any.
-    let run = |args: &[&str]| match Command::new("git").arg("-C").arg(root).args(args).output() {
+    let run = |args: &[&str]| match read_cmd(root).args(args).output() {
+        Ok(out) if header_only(&out.stdout) => String::new(),
         Ok(out) if out.status.success() || !out.stdout.is_empty() => {
             String::from_utf8_lossy(&out.stdout).into_owned()
         }

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{Resp, read, spawn};
+use super::{DiffTarget, Resp, display_diff, read, slop, spawn};
 use crate::event::Msg;
 
 /// A repository in a temporary directory. It goes away when the test ends,
@@ -322,4 +322,23 @@ fn a_verbatim_windows_path_loses_its_prefix() {
     assert_eq!(plain(r"\\?\Volume{1}\repo"), r"\\?\Volume{1}\repo");
     assert_eq!(plain(r"C:\Users\x"), r"C:\Users\x");
     assert_eq!(plain("/tmp/x"), "/tmp/x");
+}
+
+fn touch(path: &std::path::Path) {
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let file = std::fs::File::options().write(true).open(path).expect("open the file");
+    file.set_modified(later).expect("set the time");
+}
+
+#[test]
+fn a_diff_never_writes_the_index() {
+    let repo = Repo::new();
+    touch(&repo.dir.join("start.txt"));
+    let index = repo.dir.join(".git").join("index");
+    let before = std::fs::read(&index).expect("read the index");
+    let target = DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false };
+    let (text, staged) = display_diff(&repo.dir, &target);
+    assert_eq!((text.as_str(), staged.as_str()), ("", ""));
+    slop::exec::read_text(&repo.dir, &["diff", "HEAD", "--", "start.txt"]);
+    assert_eq!(before, std::fs::read(&index).expect("read the index again"));
 }
