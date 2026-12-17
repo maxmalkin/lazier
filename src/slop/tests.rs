@@ -1,4 +1,6 @@
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 
 use super::agent_log::Kind;
 use super::fixture::*;
@@ -641,4 +643,144 @@ fn y_copies_the_claude_json_and_keys_move() {
     assert_eq!(m.focus, 1);
     code(&mut m, KeyCode::Esc);
     assert_eq!(m.screen, Screen::Board);
+}
+
+fn mouse(m: &mut Model, kind: MouseEventKind, x: u16, y: u16) {
+    let ev = MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
+    m.update(Msg::Mouse(ev));
+}
+
+fn click(m: &mut Model, x: u16, y: u16) {
+    mouse(m, MouseEventKind::Down(MouseButton::Left), x, y);
+}
+
+fn rect_of(m: &Model, id: u8) -> ratatui::layout::Rect {
+    super::layout::find(m, id).unwrap()
+}
+
+#[test]
+fn a_click_focuses_the_panel_and_selects_the_row() {
+    let mut m = sample();
+    m.area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let list = rect_of(&m, 1);
+    click(&mut m, list.x + 5, list.y + 1 + 3 * 3 + 1);
+    assert_eq!(m.focus, 1);
+    assert_eq!(m.selected, m.row_ids()[3]);
+    assert!(m.pinned);
+    m.select_row(2);
+    let changes = rect_of(&m, 3);
+    settle(&mut m);
+    click(&mut m, changes.x + 3, changes.y + 2);
+    assert_eq!(m.focus, 3);
+    assert_eq!(
+        m.picked_file(2).as_deref(),
+        m.row(2).and_then(|r| r.summary.as_ref()).map(|s| s.files[1].path.as_str())
+    );
+    let diff = rect_of(&m, 0);
+    click(&mut m, diff.x + 3, diff.y + 2);
+    assert_eq!(m.focus, 0);
+}
+
+#[test]
+fn a_second_click_on_the_selected_row_opens_focus() {
+    let mut m = sample();
+    m.area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let list = rect_of(&m, 1);
+    let y = list.y + 1 + 3 * 2 + 1;
+    click(&mut m, list.x + 5, y);
+    assert_eq!(m.screen, Screen::Board);
+    let third = m.row_ids()[2];
+    assert_eq!(m.selected, third);
+    click(&mut m, list.x + 5, y);
+    assert_eq!(m.screen, Screen::Focus(third));
+}
+
+#[test]
+fn a_click_outside_the_rows_or_panels_changes_nothing() {
+    let mut m = sample();
+    m.area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let before = m.selected;
+    let list = rect_of(&m, 1);
+    click(&mut m, list.x + 5, list.y + 1 + 3 * 7 + 1);
+    assert_eq!(m.selected, before);
+    click(&mut m, 0, 0);
+    click(&mut m, 159, 44);
+    assert_eq!(m.screen, Screen::Board);
+}
+
+#[test]
+fn the_wheel_moves_a_list_and_scrolls_the_diff_under_the_pointer() {
+    let mut m = sample();
+    m.area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    settle(&mut m);
+    let list = rect_of(&m, 1);
+    mouse(&mut m, MouseEventKind::ScrollDown, list.x + 4, list.y + 2);
+    assert_eq!(m.selected, 3);
+    mouse(&mut m, MouseEventKind::ScrollUp, list.x + 4, list.y + 2);
+    assert_eq!(m.selected, 2);
+    assert_eq!(m.focus, 1);
+    let diff = rect_of(&m, 0);
+    let before = m.scroll[0];
+    mouse(&mut m, MouseEventKind::ScrollDown, diff.x + 3, diff.y + 3);
+    assert!(m.scroll[0] >= before);
+    assert_eq!(m.focus, 1);
+}
+
+#[test]
+fn the_wheel_scrolls_the_help_window_and_nothing_else_under_a_prompt() {
+    let mut m = sample();
+    key(&mut m, '?');
+    mouse(&mut m, MouseEventKind::ScrollDown, 10, 10);
+    assert!(matches!(m.overlay, Overlay::Help(3)));
+    key(&mut m, 'x');
+    key(&mut m, 'n');
+    let list = rect_of(&m, 1);
+    click(&mut m, list.x + 5, list.y + 1 + 3 * 3 + 1);
+    assert_eq!(m.selected, 2);
+    assert!(matches!(m.overlay, Overlay::Input { .. }));
+}
+
+#[test]
+fn mouse_on_the_land_and_agents_screens() {
+    let mut m = sample();
+    m.select_row(3);
+    key(&mut m, 'L');
+    m.area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let q = rect_of(&m, 1);
+    click(&mut m, q.x + 4, q.y + 2 + 2 * 2);
+    assert_eq!(m.land_cur, 2);
+    mouse(&mut m, MouseEventKind::ScrollUp, q.x + 4, q.y + 3);
+    assert_eq!(m.land_cur, 1);
+    let brief = rect_of(&m, 4);
+    click(&mut m, brief.x + 2, brief.y + 2);
+    assert_eq!(m.focus, 4);
+    code(&mut m, KeyCode::Esc);
+    let mut m = with_hooks("mouse");
+    open_agents(&mut m, 160, 45);
+    let hooks = rect_of(&m, 5);
+    click(&mut m, hooks.x + 3, hooks.y + 2 + 2 * 2);
+    assert_eq!((m.focus, m.hooks_cur), (5, 2));
+    let rows = rect_of(&m, 1);
+    click(&mut m, rows.x + 3, rows.y + 2 + 3);
+    assert_eq!((m.focus, m.agents_cur), (1, 3));
+}
+
+#[test]
+fn mouse_on_the_focus_screen_picks_a_file() {
+    let mut m = sample();
+    open_focus(&mut m, 2, 160, 45);
+    let files = rect_of(&m, 4);
+    click(&mut m, files.x + 3, files.y + 2 + 2);
+    assert_eq!(m.focus, 4);
+    assert_eq!(m.picked_file(2).as_deref(), Some("src/event.rs"));
+}
+
+#[test]
+fn a_click_on_the_small_screen_list_selects() {
+    let mut m = sample();
+    m.area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let list = rect_of(&m, 1);
+    click(&mut m, list.x + 5, list.y + 3);
+    assert_eq!(m.focus, 1);
+    assert!(m.pinned);
 }

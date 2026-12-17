@@ -155,6 +155,10 @@ impl Model {
         if matches!(self.focus, 2..=4) {
             return self.scroll_by(self.focus, d);
         }
+        self.land_step_list(d, len);
+    }
+
+    pub fn land_step_list(&mut self, d: isize, len: usize) {
         let at = self.land_cur.saturating_add_signed(d).min(len.saturating_sub(1));
         self.set_land_cur(at);
     }
@@ -200,6 +204,15 @@ impl Model {
         }
     }
 
+    pub fn focus_pane(&mut self, id: u8) {
+        match self.screen {
+            Screen::Board => self.set_focus(id),
+            Screen::Focus(_) => self.focus_panel(id),
+            Screen::Land => self.land_panel(id),
+            Screen::Agents => self.agents_panel(id),
+        }
+    }
+
     pub fn agents_key(&mut self, code: KeyCode) {
         if let Some(d) = step(code) {
             return self.agents_step(d);
@@ -216,15 +229,18 @@ impl Model {
 
     fn agents_step(&mut self, d: isize) {
         match self.focus {
-            1 => {
-                let last = self.rows.len().saturating_sub(1);
-                self.agents_cur = self.agents_cur.saturating_add_signed(d).min(last);
-            }
-            5 => {
-                let last = self.hooks.len().saturating_sub(1);
-                self.hooks_cur = self.hooks_cur.saturating_add_signed(d).min(last);
-            }
+            1 | 5 => self.agents_move(self.focus, d),
             p => self.scroll_by(p, d),
+        }
+    }
+
+    pub fn agents_move(&mut self, list: u8, d: isize) {
+        if list == 1 {
+            let last = self.rows.len().saturating_sub(1);
+            self.agents_cur = self.agents_cur.saturating_add_signed(d).min(last);
+        } else {
+            let last = self.hooks.len().saturating_sub(1);
+            self.hooks_cur = self.hooks_cur.saturating_add_signed(d).min(last);
         }
     }
 

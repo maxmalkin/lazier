@@ -7,6 +7,7 @@ mod land;
 mod overlay;
 
 use ratatui::Frame;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -142,6 +143,33 @@ fn bar(m: &Model, width: usize) -> Line<'static> {
 pub use common::max_scroll;
 #[cfg(test)]
 pub use land::land_rows;
+
+pub struct ListShape {
+    pub head: bool,
+    pub sel: usize,
+    pub len: usize,
+    pub rowh: u16,
+}
+
+pub fn list_shape(m: &Model, panel: u8) -> Option<ListShape> {
+    let files = |id| m.row(id).and_then(|r| r.summary.as_ref()).map_or(0, |s| s.files.len());
+    let shape = |head, sel, len, rowh| Some(ListShape { head, sel, len, rowh });
+    let id = m.current()?;
+    match (m.screen, panel) {
+        (Screen::Board, 1) => shape(false, m.cursor(), m.rows.len(), board::row_height(m.area)),
+        (Screen::Board, 3) => shape(false, m.file_index(id), files(id), 1),
+        (Screen::Focus(id), 4) => shape(true, m.file_index(id), files(id), 1),
+        (Screen::Land, 1) => shape(true, m.land_cur, m.queue().len(), 2),
+        (Screen::Agents, 1) => shape(true, m.agents_cur, m.rows.len(), 1),
+        (Screen::Agents, 5) => shape(true, m.hooks_cur, m.hooks.len(), 2),
+        _ => None,
+    }
+}
+
+pub fn list_hit(m: &Model, panel: u8, area: Rect, y: u16) -> Option<usize> {
+    let s = list_shape(m, panel)?;
+    common::hit(area, s.head, s.sel, s.len, s.rowh, y)
+}
 
 pub fn panel_len(m: &Model, panel: u8) -> usize {
     match (m.screen, panel) {
