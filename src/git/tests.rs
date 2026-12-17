@@ -436,3 +436,23 @@ fn the_sync_state_agrees_with_git() {
     repo.git(&["branch", "-D", "up"]);
     assert_eq!(sync(), (0, 0, 0, None), "the upstream is gone");
 }
+
+#[test]
+fn the_real_git_is_used_only_when_the_wrapper_is_first() {
+    let dir = Repo::new();
+    let make = |name: &str| {
+        let bin = dir.dir.join(name);
+        std::fs::create_dir_all(&bin).expect("make the directory");
+        std::fs::write(bin.join("git"), "").expect("make the file");
+        bin
+    };
+    let (wrapper, brew, real) = (make("wrapper"), make("brew"), make("dev/usr/bin"));
+    let find = |dirs: &[&PathBuf], developer: &str| {
+        let path = std::env::join_paths(dirs).expect("join the paths");
+        super::real_git(&path, &wrapper.join("git"), &dir.dir.join(developer))
+    };
+    assert_eq!(find(&[&wrapper, &brew], "dev"), Some(real.join("git")));
+    assert_eq!(find(&[&brew, &wrapper], "dev"), None, "your own git comes first");
+    assert_eq!(find(&[&wrapper], "none"), None, "no real git there");
+    assert_eq!(find(&[], "dev"), None, "no git in the path");
+}

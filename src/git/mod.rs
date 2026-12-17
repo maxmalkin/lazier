@@ -491,11 +491,8 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                     })
                 }
                 Req::ReadMessage { id, index } => {
-                    let out = Command::new("git")
-                        .arg("-C")
-                        .arg(&worker_root)
-                        .args(["log", "-1", "--format=%B", &id])
-                        .output();
+                    let out =
+                        read_cmd(&worker_root).args(["log", "-1", "--format=%B", &id]).output();
                     let text = out
                         .ok()
                         .filter(|o| o.status.success())
@@ -539,13 +536,8 @@ fn spawn_auto_fetch(root: PathBuf, ev: Out) {
     let Some(every) = fetch_every() else { return };
     std::thread::spawn(move || {
         // A repository with no remote has nothing to fetch.
-        let has_remote = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .arg("remote")
-            .output()
-            .map(|o| !o.stdout.is_empty())
-            .unwrap_or(false);
+        let has_remote =
+            read_cmd(&root).arg("remote").output().map(|o| !o.stdout.is_empty()).unwrap_or(false);
         if !has_remote {
             return;
         }
@@ -602,10 +594,8 @@ const EXE_SUFFIXES: &[&str] = &[""];
 /// GIT_EDITOR, then core.editor, then VISUAL, then EDITOR. Ask git, thus
 /// one setting controls this program and your other git commands. Git can
 /// still name an editor that is not here, thus make sure of it first.
-pub fn editor(root: &PathBuf) -> String {
-    let named = Command::new("git")
-        .arg("-C")
-        .arg(root)
+pub fn editor(root: &Path) -> String {
+    let named = read_cmd(root)
         .args(["var", "GIT_EDITOR"])
         .output()
         .ok()
@@ -775,12 +765,8 @@ fn branches(root: &Path) -> (Vec<BranchEntry>, Option<String>) {
 
 /// Who last changed each line of a file. The porcelain form is stable,
 /// thus it is safer to read than the plain one.
-fn blame(root: &PathBuf, path: &str) -> Vec<BlameLine> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["blame", "--line-porcelain", "-w", "--", path])
-        .output();
+fn blame(root: &Path, path: &str) -> Vec<BlameLine> {
+    let out = read_cmd(root).args(["blame", "--line-porcelain", "-w", "--", path]).output();
     let Ok(out) = out else { return Vec::new() };
     if !out.status.success() {
         return Vec::new();
@@ -823,8 +809,8 @@ fn ymd(secs: u32) -> String {
 }
 
 /// The submodules and their state.
-fn submodules(root: &PathBuf) -> Vec<SubmoduleEntry> {
-    let out = Command::new("git").arg("-C").arg(root).args(["submodule", "status"]).output();
+fn submodules(root: &Path) -> Vec<SubmoduleEntry> {
+    let out = read_cmd(root).args(["submodule", "status"]).output();
     let Ok(out) = out else { return Vec::new() };
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -880,12 +866,8 @@ pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), String> {
 }
 
 /// The recent positions of HEAD. It is the way back from a mistake.
-fn reflog(root: &PathBuf) -> Vec<ReflogEntry> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["reflog", "-n", "60", "--format=%h%x09%gd%x09%gs"])
-        .output();
+fn reflog(root: &Path) -> Vec<ReflogEntry> {
+    let out = read_cmd(root).args(["reflog", "-n", "60", "--format=%h%x09%gd%x09%gs"]).output();
     let Ok(out) = out else { return Vec::new() };
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -902,13 +884,12 @@ fn reflog(root: &PathBuf) -> Vec<ReflogEntry> {
 
 /// List the worktrees. The output has one block for each worktree. A block
 /// has a "worktree" line and often a "branch" line.
-fn worktrees(root: &PathBuf) -> Vec<WorktreeEntry> {
-    let out =
-        Command::new("git").arg("-C").arg(root).args(["worktree", "list", "--porcelain"]).output();
+fn worktrees(root: &Path) -> Vec<WorktreeEntry> {
+    let out = read_cmd(root).args(["worktree", "list", "--porcelain"]).output();
     let Ok(out) = out else { return Vec::new() };
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     // Compare real paths. A symbolic link makes two names for one directory.
-    let here = root.canonicalize().unwrap_or_else(|_| root.clone());
+    let here = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut list = Vec::new();
     for block in text.split("\n\n") {
         let mut path = String::new();
@@ -990,13 +971,39 @@ fn sync_state(root: &Path, current: Option<&BranchEntry>, upstream: Option<Strin
     Resp::Sync { ahead: branch.ahead, behind: branch.behind, unpushed, upstream: Some(upstream) }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn real_git(path: &std::ffi::OsStr, wrapper: &Path, developer: &Path) -> Option<PathBuf> {
+    let first = std::env::split_paths(path).map(|d| d.join("git")).find(|p| p.is_file())?;
+    let real = developer.join("usr/bin/git");
+    (first == wrapper && real.is_file()).then_some(real)
+}
+
+#[cfg(target_os = "macos")]
+fn behind_wrapper() -> Option<PathBuf> {
+    let developer = std::env::var_os("DEVELOPER_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::fs::read_link("/var/db/xcode_select_link").ok())
+        .unwrap_or_else(|| "/Library/Developer/CommandLineTools".into());
+    real_git(&std::env::var_os("PATH")?, Path::new("/usr/bin/git"), &developer)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn behind_wrapper() -> Option<PathBuf> {
+    None
+}
+
+fn read_program() -> &'static Path {
+    static GIT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    GIT.get_or_init(|| behind_wrapper().unwrap_or_else(|| "git".into()))
+}
+
 pub(crate) fn read_cmd(root: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(read_program());
     cmd.args(["-c", "diff.autoRefreshIndex=false", "-C"]).arg(root);
     cmd
 }
 
-fn diff_thread(root: &PathBuf, rx: &Receiver<(u64, DiffTarget)>, ev: &Out) {
+fn diff_thread(root: &Path, rx: &Receiver<(u64, DiffTarget)>, ev: &Out) {
     while let Ok(first) = rx.recv() {
         let (seq, target) = rx.try_iter().last().unwrap_or(first);
         let (text, staged) = display_diff(root, &target);
@@ -1010,7 +1017,7 @@ fn header_only(out: &[u8]) -> bool {
     out.starts_with(b"diff --git ") && out.iter().filter(|b| **b == b'\n').count() == 1
 }
 
-fn display_diff(root: &PathBuf, target: &DiffTarget) -> (String, String) {
+fn display_diff(root: &Path, target: &DiffTarget) -> (String, String) {
     // `diff --no-index` reports a difference with exit code one, thus the
     // output counts whenever there is any.
     let run = |args: &[&str]| match read_cmd(root).args(args).output() {
