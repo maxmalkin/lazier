@@ -11,10 +11,11 @@ use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use crate::app::{App, CommitPurpose, Mode};
 
 pub use list::offset as list_offset;
+pub(crate) use panels::{diff_line, mark_color, shorten};
 
-const KEY: Style = Style::new().fg(Color::Yellow);
-const DESC: Style = Style::new().fg(Color::Gray);
-const DIM: Style = Style::new().fg(Color::DarkGray);
+pub(crate) const KEY: Style = Style::new().fg(Color::Yellow);
+pub(crate) const DESC: Style = Style::new().fg(Color::Gray);
+pub(crate) const DIM: Style = Style::new().fg(Color::DarkGray);
 
 /// Where each panel sits. The renderer and the mouse both need this, thus
 /// one function gives it to both.
@@ -51,6 +52,10 @@ pub fn panes(area: Rect, show_log: bool) -> Panes {
 
 pub fn render(frame: &mut Frame, app: &App) {
     render_all(frame, app);
+    fix_emoji(frame);
+}
+
+pub(crate) fn fix_emoji(frame: &mut Frame) {
     // ratatui counts each emoji sequence as two cells, but terminals do not
     // agree: "✴️" can take one cell, "👍🏻" four, "👨‍👩‍👧" six. Then the
     // cursor drifts and text spills into the next panel. Keep the base
@@ -127,7 +132,7 @@ fn render_all(frame: &mut Frame, app: &App) {
 }
 
 // Put a box of the given size in the middle of an area.
-fn centered(area: Rect, w: u16, h: u16) -> Rect {
+pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
     Rect {
@@ -535,7 +540,7 @@ fn hint_line_width(groups: &[Hints], width: usize) -> Line<'static> {
     hint_items(&flat, width)
 }
 
-fn hint_items(items: &[(&str, &str)], width: usize) -> Line<'static> {
+pub(crate) fn hint_items(items: &[(&str, &str)], width: usize) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut used = 0usize;
     let mut dropped = false;

@@ -1,0 +1,254 @@
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
+
+use crate::slop::agent_log::Kind;
+use crate::slop::time::{Marks, age_of};
+use crate::ui;
+
+pub fn border(focused: bool) -> Color {
+    if focused { Color::Green } else { Color::DarkGray }
+}
+
+pub fn block(title: &str, focused: bool) -> Block<'static> {
+    let color = border(focused);
+    Block::bordered()
+        .title(Span::styled(title.to_string(), Style::new().fg(color).add_modifier(Modifier::BOLD)))
+        .border_style(Style::new().fg(color))
+}
+
+pub fn count_title(block: Block<'static>, focused: bool, sel: usize, len: usize) -> Block<'static> {
+    if len == 0 {
+        return block;
+    }
+    let text = format!("{} of {}", sel + 1, len);
+    block.title_bottom(Line::styled(text, Style::new().fg(border(focused))).right_aligned())
+}
+
+pub struct Geom {
+    pub inner: Rect,
+    pub first_y: u16,
+    pub rowh: u16,
+    pub visible: usize,
+    pub offset: usize,
+}
+
+pub fn geom(area: Rect, head: bool, sel: usize, len: usize, rowh: u16) -> Geom {
+    let inner = Block::bordered().inner(area);
+    let skip = u16::from(head).min(inner.height);
+    let rowh = rowh.max(1);
+    let visible = ((inner.height - skip) / rowh) as usize;
+    let offset = ui::list_offset(sel, len, visible);
+    Geom { inner, first_y: inner.y + skip, rowh, visible, offset }
+}
+
+pub fn hit(area: Rect, head: bool, sel: usize, len: usize, rowh: u16, y: u16) -> Option<usize> {
+    let g = geom(area, head, sel, len, rowh);
+    let rel = y.checked_sub(g.first_y)? / g.rowh;
+    let idx = g.offset + rel as usize;
+    ((rel as usize) < g.visible && idx < len).then_some(idx)
+}
+
+pub struct Table<'a> {
+    pub title: &'a str,
+    pub focused: bool,
+    pub sel: usize,
+    pub len: usize,
+    pub rowh: u16,
+    pub head: Option<Line<'static>>,
+}
+
+pub fn rows_panel(
+    frame: &mut Frame,
+    area: Rect,
+    t: &Table,
+    row: &dyn Fn(usize, usize) -> Vec<Line<'static>>,
+) {
+    let block = count_title(block(t.title, t.focused), t.focused, t.sel, t.len);
+    frame.render_widget(block, area);
+    let g = geom(area, t.head.is_some(), t.sel, t.len, t.rowh);
+    if let Some(head) = &t.head {
+        let rect = Rect { height: 1, ..g.inner };
+        frame.render_widget(Paragraph::new(head.clone()), rect);
+    }
+    let width = g.inner.width as usize;
+    for (i, idx) in (g.offset..t.len.min(g.offset + g.visible)).enumerate() {
+        let rect = Rect { y: g.first_y + i as u16 * g.rowh, height: g.rowh, ..g.inner };
+        frame.render_widget(Paragraph::new(row(idx, width)), rect);
+        if idx == t.sel {
+            let bg = if t.focused { Color::Blue } else { Color::Rgb(48, 48, 56) };
+            frame.buffer_mut().set_style(rect, Style::new().bg(bg));
+        }
+    }
+    if t.len > g.visible && g.visible > 0 {
+        let mut state = ScrollbarState::new(t.len).position(t.sel);
+        let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(None)
+            .thumb_symbol("┃")
+            .thumb_style(Style::new().fg(border(t.focused)));
+        frame.render_stateful_widget(bar, area, &mut state);
+    }
+}
+
+pub fn max_scroll(len: usize, area: Rect) -> usize {
+    let h = Block::bordered().inner(area).height as usize;
+    len.saturating_sub(h)
+}
+
+pub fn text_panel(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    focused: bool,
+    lines: &[Line<'static>],
+    scroll: usize,
+) {
+    let b = block(title, focused);
+    let inner = b.inner(area);
+    frame.render_widget(b, area);
+    let at = scroll.min(max_scroll(lines.len(), area));
+    let shown: Vec<Line<'static>> =
+        lines.iter().skip(at).take(inner.height as usize).cloned().collect();
+    frame.render_widget(Paragraph::new(shown), inner);
+}
+
+pub fn wrapped_panel(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    focused: bool,
+    lines: Vec<Line<'static>>,
+    scroll: usize,
+) {
+    let b = block(title, focused);
+    let inner = b.inner(area);
+    frame.render_widget(b, area);
+    let at = scroll.min(u16::MAX as usize) as u16;
+    let p = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((at, 0));
+    frame.render_widget(p, inner);
+}
+
+pub fn width_of(spans: &[Span]) -> usize {
+    spans.iter().map(|s| s.content.chars().count()).sum()
+}
+
+pub fn clip(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
+    let mut left = max;
+    let mut out = Vec::new();
+    for s in spans {
+        let n = s.content.chars().count();
+        if n <= left {
+            left -= n;
+            out.push(s);
+            continue;
+        }
+        if left > 0 {
+            out.push(Span::styled(ui::shorten(&s.content, left), s.style));
+        }
+        break;
+    }
+    out
+}
+
+pub fn lr(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> Line<'static> {
+    let rw = width_of(&right);
+    let cap = if rw + 9 <= width { width - rw - 1 } else { width / 2 };
+    let mut spans = clip(left, cap);
+    let used = width_of(&spans);
+    let right = clip(right, width.saturating_sub(used + 1));
+    spans.push(Span::raw(" ".repeat(width.saturating_sub(used + width_of(&right)))));
+    spans.extend(right);
+    Line::from(spans)
+}
+
+pub fn pad(text: &str, w: usize) -> String {
+    let cut = ui::shorten(text, w);
+    format!("{cut:<w$}")
+}
+
+pub fn dim(text: impl Into<String>) -> Span<'static> {
+    Span::styled(text.into(), ui::DIM)
+}
+
+pub fn fg(text: impl Into<String>, color: Color) -> Span<'static> {
+    Span::styled(text.into(), Style::new().fg(color))
+}
+
+pub fn bold(text: impl Into<String>, color: Color) -> Span<'static> {
+    Span::styled(text.into(), Style::new().fg(color).add_modifier(Modifier::BOLD))
+}
+
+pub fn badge(kind: Kind) -> (&'static str, Color) {
+    match kind {
+        Kind::Waiting => ("● WAITING", Color::Yellow),
+        Kind::Error => ("✕ ERROR", Color::Red),
+        Kind::Done => ("✓ DONE", Color::Green),
+        Kind::Working => ("◐ WORKING", Color::Cyan),
+        Kind::Idle => ("○ IDLE", Color::DarkGray),
+        Kind::Exited => ("○ EXITED", Color::DarkGray),
+    }
+}
+
+pub fn badge_span(kind: Kind) -> Span<'static> {
+    let (text, color) = badge(kind);
+    bold(format!("{text:<9}"), color)
+}
+
+pub fn age(marks: &Marks, t: u64, now: u64) -> String {
+    marks.age(t);
+    age_of(t, now)
+}
+
+pub fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(line: &Line) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn lr_puts_the_right_side_at_the_edge() {
+        let line = lr(vec![Span::raw("abc")], vec![Span::raw("12s")], 10);
+        assert_eq!(text(&line), "abc    12s");
+        let cut = lr(vec![Span::raw("abcdefghijkl")], vec![Span::raw("12s")], 10);
+        assert_eq!(text(&cut), "abcd…  12s");
+        assert_eq!(text(&cut).chars().count(), 10);
+        let tiny = lr(vec![Span::raw("abc")], vec![Span::raw("12s")], 2);
+        assert_eq!(text(&tiny).chars().count(), 2);
+        let both =
+            lr(vec![Span::raw("src/app.rs")], vec![Span::raw("+146 −40 ▲ also merge-tree")], 24);
+        assert_eq!(text(&both).chars().count(), 24);
+        assert!(text(&both).starts_with("src/app.rs"));
+    }
+
+    #[test]
+    fn a_click_finds_its_row() {
+        let area = Rect::new(0, 0, 20, 8);
+        assert_eq!(hit(area, false, 0, 20, 1, 1), Some(0));
+        assert_eq!(hit(area, false, 0, 20, 1, 3), Some(2));
+        assert_eq!(hit(area, false, 10, 20, 1, 1), Some(5));
+        assert_eq!(hit(area, false, 0, 20, 1, 0), None);
+        assert_eq!(hit(area, false, 0, 20, 1, 7), None);
+        assert_eq!(hit(area, false, 0, 2, 1, 5), None);
+        assert_eq!(hit(area, false, 0, 6, 3, 4), Some(1));
+        assert_eq!(hit(area, true, 0, 6, 1, 1), None);
+        assert_eq!(hit(area, true, 0, 6, 1, 2), Some(0));
+        assert_eq!(hit(Rect::new(0, 0, 1, 1), false, 0, 5, 1, 0), None);
+    }
+
+    #[test]
+    fn clip_cuts_with_an_ellipsis() {
+        let spans = vec![Span::raw("ab"), Span::raw("cdef")];
+        assert_eq!(text(&Line::from(clip(spans.clone(), 4))), "abc…");
+        assert_eq!(text(&Line::from(clip(spans, 9))), "abcdef");
+    }
+}

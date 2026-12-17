@@ -9,7 +9,7 @@ use crate::app::{App, PANELS};
 use crate::git::rebase::{TodoAction, TodoItem};
 use crate::git::{BranchEntry, CommitEntry};
 
-fn mark_color(mark: char) -> Color {
+pub(crate) fn mark_color(mark: char) -> Color {
     match mark {
         'A' => Color::Green,
         'M' => Color::Yellow,
@@ -122,7 +122,7 @@ fn ymd(secs: u32) -> String {
 // A branch row: a mark for the current branch, then the name, then the
 // number of commits to push and to pull.
 // Cut a name that is too long. The last character becomes an ellipsis.
-fn shorten(text: &str, max: usize) -> String {
+pub(crate) fn shorten(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
@@ -364,7 +364,7 @@ fn word_pair(old: &str, new: &str) -> Option<(Line<'static>, Line<'static>)> {
 }
 
 // Color one line of a diff.
-fn diff_line(l: &str) -> Line<'static> {
+pub(crate) fn diff_line(l: &str) -> Line<'static> {
     // File header lines come before the +/- check. A "---" line is a
     // header, not a removal.
     let style = if l.starts_with("diff ")

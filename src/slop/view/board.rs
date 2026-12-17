@@ -1,0 +1,208 @@
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+use ratatui::text::{Line, Span};
+
+use super::common::{
+    Table, age, badge, badge_span, bold, dim, fg, lr, pad, rows_panel, text_panel,
+};
+use super::data::{self, Item, clash_lines, glyph_color};
+use crate::git::slop::{FileChange, RowId};
+use crate::slop::layout::{self, Pane};
+use crate::slop::model::{Model, Row};
+use crate::slop::time::{Marks, spark_levels, spark_text};
+use crate::ui;
+
+pub fn render(frame: &mut Frame, m: &Model, marks: &Marks) {
+    let big = layout::wide(m.area);
+    for p in layout::panes(m) {
+        let on = m.focus == p.id;
+        match p.id {
+            1 => agents(frame, p, m, marks, on, if big { 3 } else { 1 }),
+            2 => activity(frame, p, m, marks, on),
+            3 => changes(frame, p, m, on),
+            0 => diff(frame, p, m, on),
+            _ => clashes(frame, p, m, on),
+        }
+    }
+}
+
+pub fn row_height(area: Rect) -> u16 {
+    if layout::wide(area) { 3 } else { 1 }
+}
+
+fn agents(frame: &mut Frame, p: Pane, m: &Model, marks: &Marks, on: bool, rowh: u16) {
+    let rows: Vec<&Row> = m.sorted().collect();
+    let t = Table {
+        title: "[1]─Agents",
+        focused: on,
+        sel: m.cursor(),
+        len: rows.len(),
+        rowh,
+        head: None,
+    };
+    rows_panel(frame, p.rect, &t, &|i, w| row_lines(m, rows[i], w, rowh, marks));
+}
+
+pub fn stats(r: &Row, rowh: u16) -> Vec<Span<'static>> {
+    let Some(s) = &r.summary else { return vec![dim("…")] };
+    let mut v = Vec::new();
+    if rowh > 1 {
+        v.push(Span::raw(data::file_noun(s.files.len())));
+        v.push(Span::raw(" "));
+    }
+    v.push(fg(format!("+{}", s.added), Color::Green));
+    v.push(Span::raw(" "));
+    v.push(fg(format!("−{}", s.removed), Color::Red));
+    v.push(dim(format!(" ↑{} ↓{}", s.ahead, s.behind)));
+    v
+}
+
+fn row_lines(m: &Model, r: &Row, w: usize, rowh: u16, marks: &Marks) -> Vec<Line<'static>> {
+    let kind = r.kind(m.now);
+    if let Some(edge) = r.seen_edge(m.now) {
+        marks.edge(edge);
+    }
+    let age_text = age(marks, r.last_t(), m.now);
+    let (flag, flag_color) = data::flag(m, r);
+    let tag = bold(format!(" {} ", r.tag), Color::White);
+    let name = bold(r.name(), Color::White);
+    if rowh == 1 {
+        let left = vec![badge_span(kind), tag, name, Span::raw("  "), dim(data::msg_of(r, m.now))];
+        let mut right = vec![dim(format!("{age_text:>4} "))];
+        right.extend(stats(r, 1));
+        right.push(Span::raw(" "));
+        right.push(fg(flag.to_string(), flag_color));
+        return vec![lr(left, right, w)];
+    }
+    let who =
+        format!("  {} · {}", if r.shows_agent() { r.agent_name() } else { "-".into() }, r.source());
+    let first = lr(vec![badge_span(kind), tag, name, dim(who)], vec![dim(age_text)], w);
+    let msg = Line::from(vec![Span::raw("  "), fg(data::msg_of(r, m.now), Color::Gray)]);
+    let spark = spark_line(r, badge(kind).1, m.now, marks);
+    let mut left = vec![Span::raw("  ")];
+    left.extend(stats(r, 3));
+    left.push(Span::raw("  "));
+    left.extend(spark);
+    let third = lr(left, vec![fg(flag.to_string(), flag_color)], w);
+    vec![first, msg, third]
+}
+
+pub fn spark_line(r: &Row, color: Color, now: u64, marks: &Marks) -> Vec<Span<'static>> {
+    let levels = spark_levels(r.ticks.iter().copied(), now);
+    if levels.iter().any(|l| *l > 0) {
+        marks.spark();
+    }
+    vec![fg(spark_text(&levels), color)]
+}
+
+pub fn item_line(it: &Item, w: usize, now: u64, marks: &Marks) -> Line<'static> {
+    let left = vec![
+        dim(format!("{:>4} ", age(marks, it.t, now))),
+        fg(format!("{} ", it.glyph), glyph_color(it.glyph)),
+        Span::raw(it.text.clone()),
+    ];
+    lr(left, vec![dim(it.src.clone())], w)
+}
+
+fn activity(frame: &mut Frame, p: Pane, m: &Model, marks: &Marks, on: bool) {
+    let Some(r) = m.row(m.selected) else {
+        return text_panel(frame, p.rect, "[2]─Activity", on, &[], 0);
+    };
+    let w = p.rect.width.saturating_sub(2) as usize;
+    let lines: Vec<Line<'static>> =
+        data::activity(m, r).iter().map(|it| item_line(it, w, m.now, marks)).collect();
+    let title = format!("[2]─Activity─{}", r.name());
+    text_panel(frame, p.rect, &title, on, &lines, m.scroll[2]);
+}
+
+pub fn file_line(f: &FileChange, also: &[String], w: usize) -> Line<'static> {
+    let left =
+        vec![bold(format!("{} ", f.status), ui::mark_color(f.status)), Span::raw(f.path.clone())];
+    let mut right = vec![fg(format!("+{}", f.added), Color::Green), Span::raw(" ")];
+    right.push(fg(format!("−{}", f.removed), Color::Red));
+    if !also.is_empty() {
+        right.push(fg(format!(" ▲ also {}", also.join(", ")), Color::LightYellow));
+    }
+    lr(left, right, w)
+}
+
+fn changes(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
+    let Some(r) = m.row(m.selected) else { return };
+    let files = r.summary.as_ref().map(|s| s.files.as_slice()).unwrap_or(&[]);
+    let title = format!("[3]─Changes vs {}", m.base.name);
+    let t = Table {
+        title: &title,
+        focused: on,
+        sel: m.file_index(r.id()),
+        len: files.len(),
+        rowh: 1,
+        head: None,
+    };
+    let id = r.id();
+    rows_panel(frame, p.rect, &t, &|i, w| {
+        vec![file_line(&files[i], &data::also(m, id, &files[i].path), w)]
+    });
+}
+
+pub fn diff_lines(m: &Model, id: RowId, split: bool) -> Vec<Line<'static>> {
+    let Some(r) = m.row(id) else { return Vec::new() };
+    let mut out = vec![Line::from(dim(data::note_of(m, r)))];
+    let Some(path) = m.picked_file(id) else {
+        out.push(Line::from(dim("no changes against the base")));
+        return out;
+    };
+    match m.diff.get(&(id, path, split)) {
+        Some(d) => out.extend(d.vs_base.iter().cloned()),
+        None => out.push(Line::from(dim("loading…"))),
+    }
+    out
+}
+
+fn diff(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
+    let path = m.picked_file(m.selected).unwrap_or_default();
+    let title = format!("[0]─Diff─{path}");
+    let lines = diff_lines(m, m.selected, false);
+    text_panel(frame, p.rect, &title, on, &lines, m.scroll[0]);
+}
+
+fn clashes(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
+    let mut lines = grid_lines(m);
+    lines.push(Line::default());
+    for c in clash_lines(m) {
+        let color = if c.base { Color::Red } else { Color::LightYellow };
+        lines.push(Line::from(vec![fg(pad(&c.pair, 9), color), Span::raw(c.file)]));
+    }
+    text_panel(frame, p.rect, "[4]─Clashes", on, &lines, m.scroll[4]);
+}
+
+pub fn grid_lines(m: &Model) -> Vec<Line<'static>> {
+    let rows: Vec<&Row> = m.sorted().collect();
+    let mut head = vec![Span::raw(" ".repeat(9)), dim(pad("main", 5))];
+    head.extend(rows.iter().map(|r| dim(pad(&r.tag.to_string(), 3))));
+    let mut out = vec![Line::from(head)];
+    for r in &rows {
+        let mut cells = vec![Span::raw(format!("{} ", r.tag)), Span::raw(pad(&r.name(), 7))];
+        let n = r.conflicts().len();
+        cells.push(if n == 0 {
+            fg(pad("✓", 5), Color::Green)
+        } else {
+            fg(pad(&format!("▲{n}"), 5), Color::Red)
+        });
+        for c in &rows {
+            cells.push(grid_cell(m, r.id(), c.id()));
+        }
+        out.push(Line::from(cells));
+    }
+    out
+}
+
+fn grid_cell(m: &Model, a: RowId, b: RowId) -> Span<'static> {
+    if a == b {
+        return dim(pad("─", 3));
+    }
+    match data::shared(m, a, b) {
+        0 => dim(pad("·", 3)),
+        n => fg(pad(&n.to_string(), 3), Color::LightYellow),
+    }
+}

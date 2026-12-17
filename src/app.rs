@@ -7,7 +7,7 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -263,6 +263,7 @@ pub struct App {
     /// scan of a few paths would have nothing to build on.
     have_baseline: bool,
     pause: Arc<AtomicBool>,
+    start: PathBuf,
     /// A copy of the message sender. A move to another worktree needs it to
     /// start new workers.
     tx: Option<mpsc::Sender<Msg>>,
@@ -305,6 +306,7 @@ impl App {
             splitting: false,
             have_baseline: false,
             pause: Arc::new(AtomicBool::new(false)),
+            start: PathBuf::from("."),
             tx: None,
         }
     }
@@ -312,7 +314,21 @@ impl App {
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         event::spawn_input(tx.clone(), self.pause.clone());
-        let git = git::spawn(tx.clone(), Path::new("."))?;
+        self.run_on(terminal, tx, &rx)
+    }
+
+    pub fn start_at(&mut self, path: PathBuf, pause: Arc<AtomicBool>) {
+        self.start = path;
+        self.pause = pause;
+    }
+
+    pub fn run_on(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+        tx: mpsc::Sender<Msg>,
+        rx: &mpsc::Receiver<Msg>,
+    ) -> Result<()> {
+        let git = git::spawn(tx.clone(), &self.start)?;
         if let Ok(text) = std::fs::read_to_string(git.git_dir.join(SHELL_HISTORY)) {
             // ponytail: the file only grows, it keeps a line per command.
             let lines: Vec<&str> = text.lines().collect();
@@ -347,10 +363,7 @@ impl App {
             };
             // Drain the queue before each draw. This makes one draw for a
             // burst of messages, not one draw for each message.
-            self.update(msg);
-            while let Ok(msg) = rx.try_recv() {
-                self.update(msg);
-            }
+            self.absorb(msg, rx);
             self.flush_requests();
             if let Some((args, envs)) = self.pending_suspend.take() {
                 self.suspend_and_run(terminal, args, envs)?;
@@ -443,6 +456,15 @@ impl App {
         self.log_cmd(ok, format!("{program} {file}"), 0, err);
         self.refresh_all();
         Ok(())
+    }
+
+    fn absorb(&mut self, first: Msg, rx: &mpsc::Receiver<Msg>) {
+        self.update(first);
+        while !self.quit
+            && let Ok(msg) = rx.try_recv()
+        {
+            self.update(msg);
+        }
     }
 
     pub fn update(&mut self, msg: Msg) {
@@ -3274,5 +3296,30 @@ mod tests {
         assert_eq!(app.focus, 0);
         app.apply(Action::PrevPanel);
         assert_eq!(app.focus, 5);
+    }
+
+    #[test]
+    fn keys_after_quit_stay_in_the_queue() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let (tx, rx) = mpsc::channel();
+        let key = |c| Msg::Key(KeyEvent::from(KeyCode::Char(c)));
+        for c in ['q', 'j', 'k'] {
+            tx.send(key(c)).unwrap();
+        }
+        let mut app = demo();
+        let first = rx.recv().unwrap();
+        app.absorb(first, &rx);
+        assert!(app.quit);
+        let left: Vec<char> = rx
+            .try_iter()
+            .filter_map(|m| match m {
+                Msg::Key(k) => match k.code {
+                    KeyCode::Char(c) => Some(c),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(left, ['j', 'k']);
     }
 }

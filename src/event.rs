@@ -19,8 +19,8 @@ pub enum Msg {
     /// The work tree changed. Some means only these paths changed. None
     /// means the change is not known, thus every file needs a look.
     Dirty(Option<Vec<String>>),
-    #[allow(dead_code)]
     Slop(crate::git::slop::SlopMsg),
+    SlopAgent(crate::slop::AgentRead),
 }
 
 #[derive(Clone)]

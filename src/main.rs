@@ -5,6 +5,7 @@ mod git;
 mod install;
 mod json;
 mod keys;
+mod slop;
 mod tree;
 mod ui;
 
@@ -28,7 +29,6 @@ pub enum Mode {
     Slop,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     pub mode: Mode,
@@ -197,8 +197,8 @@ fn open(args: &Args) -> anyhow::Result<ExitCode> {
         std::env::set_current_dir(dir)?;
     }
     if args.mode == Mode::Slop {
-        eprintln!("slop mode is not built yet");
-        return Ok(ExitCode::FAILURE);
+        ratatui::run(|terminal| slop::run(terminal, args.base.as_deref()))?;
+        return Ok(ExitCode::SUCCESS);
     }
     let mut app = app::App::new();
     ratatui::run(|terminal| app.run(terminal))?;
