@@ -42,7 +42,33 @@ fn a_removed_directory_is_prunable() {
     let facts = read::worktree_facts(&fix.open());
     let gone = facts.iter().find(|f| !f.main).unwrap();
     assert!(gone.prunable);
-    assert!(gone.head.is_none());
+    assert_eq!(gone.branch.as_deref(), Some("gone"));
+    assert_eq!(gone.head.as_deref(), Some(id(&fix, "gone").as_str()));
+}
+
+#[test]
+fn a_moved_away_folder_keeps_its_branch_and_head() {
+    let fix = Fix::new();
+    let linked = fix.tree("moved");
+    let elsewhere = fix.parent.join("elsewhere");
+    std::fs::rename(&linked, &elsewhere).unwrap();
+    let facts = read::worktree_facts(&fix.open());
+    let gone = facts.iter().find(|f| !f.main).unwrap();
+    assert!(gone.prunable);
+    assert_eq!(gone.branch.as_deref(), Some("moved"));
+    assert_eq!(gone.head.as_deref(), Some(id(&fix, "moved").as_str()));
+}
+
+#[test]
+fn a_gone_detached_worktree_keeps_its_head() {
+    let fix = Fix::new();
+    let linked = fix.tree("loose");
+    git_in(&linked, &["checkout", "--quiet", "--detach"]);
+    std::fs::remove_dir_all(&linked).unwrap();
+    let facts = read::worktree_facts(&fix.open());
+    let gone = facts.iter().find(|f| !f.main).unwrap();
+    assert_eq!(gone.branch, None);
+    assert_eq!(gone.head.as_deref(), Some(id(&fix, "main").as_str()));
 }
 
 #[test]

@@ -364,16 +364,29 @@ fn fact_of(repo: &gix::Repository, main: bool, locked: bool) -> Option<WtFact> {
     })
 }
 
-fn gone_fact(proxy: &gix::worktree::Proxy<'_>) -> Option<WtFact> {
+fn gone_fact(main: &gix::Repository, proxy: &gix::worktree::Proxy<'_>) -> Option<WtFact> {
+    let git_dir = real(proxy.git_dir());
+    let text = std::fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
+    let (branch, sha) = parse_head(&text);
+    let head = sha.or_else(|| ref_id(main, branch.as_deref()?));
     Some(WtFact {
         path: proxy.base().ok()?,
-        git_dir: real(proxy.git_dir()),
+        git_dir,
         main: false,
-        branch: None,
-        head: None,
+        branch,
+        head,
         locked: proxy.is_locked(),
         prunable: true,
     })
+}
+
+fn parse_head(text: &str) -> (Option<String>, Option<String>) {
+    let text = text.trim();
+    if let Some(name) = text.strip_prefix("ref: refs/heads/") {
+        return (Some(name.to_string()), None);
+    }
+    let sha = text.len() >= 40 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    (None, sha.then(|| text.to_string()))
 }
 
 pub fn main_repo(repo: &gix::Repository) -> gix::Repository {
@@ -385,7 +398,7 @@ pub fn worktree_facts(repo: &gix::Repository) -> Vec<WtFact> {
     let mut out: Vec<WtFact> = fact_of(&main, true, false).into_iter().collect();
     for proxy in main.worktrees().unwrap_or_default() {
         let fact = if proxy.is_prunable() {
-            gone_fact(&proxy)
+            gone_fact(&main, &proxy)
         } else {
             let locked = proxy.is_locked();
             proxy
