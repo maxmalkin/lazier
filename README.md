@@ -95,7 +95,8 @@ lazier --mode slop
 ```
 
 `--mode base` is the normal view. It is the default. `--base <branch>` sets
-the branch that the worktrees land on. Without it, lazier uses `main` or `master`.
+the branch that the worktrees land on. Without it, lazier uses the default
+branch of `origin`. If there is none, it uses `main`, then `master`.
 
 The board lists every worktree. The ones that need you come first. For each
 one you see what it changed, its diff, and which files clash with another
@@ -116,7 +117,7 @@ and scroll with the wheel.
 | `b` | Copy a brief for the agent (Focus screen) |
 | `y` | Copy the brief (Land screen) |
 | `s` | Send the brief to the agent pane (Land screen, in tmux) |
-| `n` | New worktree |
+| `n` | New worktree (in tmux it opens a window, and runs the command in `LAZIER_AGENT` there) |
 | `d` | Remove the worktree |
 | `?` | All keys |
 | `q` | Quit |
@@ -135,6 +136,10 @@ lazier run -- aider
 `lazier hook install <agent>` writes the hooks into the settings of that
 agent. `lazier report` lets any script or agent say its state. `lazier run --`
 runs any command and notes when it starts and ends.
+
+An agent that shows as working, but sends nothing for 15 minutes and changes
+no file, shows as idle. Then you can land, rebase, or remove its worktree. To
+clear a stuck state at once, run `lazier report done` in that worktree.
 
 ## Features
 

@@ -84,7 +84,8 @@ fn board_header(m: &Model, room: usize) -> Vec<Span<'static>> {
     let clashes = data::clash_count(m);
     let clash_color = if clashes > 0 { Color::Red } else { Color::DarkGray };
     let mut v = vec![dim("base "), fg(base_text(m), Color::Magenta), sep()];
-    v.push(Span::raw(format!("{} agents", data::agents_count(m))));
+    let agents = data::agents_count(m);
+    v.push(Span::raw(format!("{agents} agent{}", if agents == 1 { "" } else { "s" })));
     v.push(sep());
     v.push(bold(
         format!("{need} need you"),

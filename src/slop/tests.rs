@@ -1358,3 +1358,14 @@ fn a_row_with_no_folder_keeps_its_branch_in_the_focus_header() {
     assert!(head.contains("branch merge-tree-check"), "{head}");
     assert!(!head.contains("detached"), "{head}");
 }
+
+#[test]
+fn the_header_says_one_agent_for_one() {
+    let mut m = sample();
+    let head = screen_text(&mut m, 160, 45).lines().next().unwrap().to_string();
+    assert!(head.contains("6 agents"), "{head}");
+    m.rows.retain(|r| r.id() == 5);
+    m.selected = 5;
+    let head = screen_text(&mut m, 160, 45).lines().next().unwrap().to_string();
+    assert!(head.contains("1 agent ") && !head.contains("1 agents"), "{head}");
+}
