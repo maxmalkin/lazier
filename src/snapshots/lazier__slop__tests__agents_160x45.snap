@@ -26,7 +26,7 @@ expression: t.backend()
 "│                                                                              ││  SessionEnd          exited                                                  │"
 "│                                                                              ││                                                                              │"
 "│                                                                              ││codex   ✕ 7 hooks missing                                                     │"
-"│                                                                              ││  /home/max/.codex/settings.json                                              │"
+"│                                                                              ││  /home/max/.codex/hooks.json                                                 │"
 "│                                                                              ││  SessionStart        no state: notes the session                             │"
 "│                                                                              ││  UserPromptSubmit    working: the prompt                                     │"
 "└────────────────────────────────────────────────────────────────────────1 of 7┘│  PostToolUse         working: the tool and its target                        │"

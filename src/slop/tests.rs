@@ -579,16 +579,18 @@ fn with_hooks(name: &str) -> Model {
     m
 }
 
+fn show_home_paths(m: &mut Model) {
+    for h in &mut m.hooks {
+        let file = if h.agent == "codex" { "hooks.json" } else { "settings.json" };
+        h.path = h.path.as_ref().map(|_| format!("/home/max/.{}/{file}", h.agent).into());
+    }
+}
+
 #[test]
 fn agents_160x45() {
     let mut m = with_hooks("snap-wide");
     open_agents(&mut m, 160, 45);
-    for h in &mut m.hooks {
-        h.path = h
-            .path
-            .as_ref()
-            .map(|_| std::path::PathBuf::from(format!("/home/max/.{}/settings.json", h.agent)));
-    }
+    show_home_paths(&mut m);
     snap("lazier__slop__tests__agents_160x45", &mut m, 160, 45);
 }
 
@@ -596,12 +598,7 @@ fn agents_160x45() {
 fn agents_80x24() {
     let mut m = with_hooks("snap-small");
     open_agents(&mut m, 80, 24);
-    for h in &mut m.hooks {
-        h.path = h
-            .path
-            .as_ref()
-            .map(|_| std::path::PathBuf::from(format!("/home/max/.{}/settings.json", h.agent)));
-    }
+    show_home_paths(&mut m);
     snap("lazier__slop__tests__agents_80x24", &mut m, 80, 24);
 }
 
