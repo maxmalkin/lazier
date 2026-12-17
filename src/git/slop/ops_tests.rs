@@ -1,3 +1,6 @@
+#[path = "fix_tests.rs"]
+mod fix_tests;
+
 use super::tests::{Fix, commit_in, git_in, write_in};
 use super::types::*;
 use super::view_tests::boot;
