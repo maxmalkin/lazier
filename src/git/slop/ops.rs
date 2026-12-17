@@ -139,7 +139,7 @@ impl Shared {
         ran
     }
 
-    fn fast_forward(&self, repo: &gix::Repository, t: &Target, branch: &str) -> Ran {
+    fn fast_forward(&self, t: &Target, branch: &str) -> Ran {
         let base = self.lock().base.name.clone();
         let full = format!("refs/heads/{base}");
         let tip = read_text(&t.path, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
@@ -147,16 +147,14 @@ impl Shared {
         let (Some(tip), Some(old)) = (tip, old) else {
             return Ran { ok: false, lines: vec!["cannot read the branch ids".into()] };
         };
-        let ran = match self.holder(t.id) {
+        match self.holder(t.id) {
             Some(wt) => write_git(
                 &wt,
                 &["merge", "--ff-only", &format!("refs/heads/{branch}")],
                 WRITE_LIMIT,
             ),
             None => write_git(&self.root, &["update-ref", &full, &tip, &old], QUICK),
-        };
-        let _ = repo;
-        ran
+        }
     }
 
     fn land(&self, repo: &gix::Repository, id: RowId, busy: bool) -> Done {
@@ -181,7 +179,7 @@ impl Shared {
                 return done(Op::Land, Some(id), ran);
             }
         }
-        let mut ran = self.fast_forward(repo, &t, &branch);
+        let mut ran = self.fast_forward(&t, &branch);
         if ran.ok {
             ran.lines.insert(0, format!("landed {branch} into {base}"));
             self.push_lo(Job::Base);
@@ -275,7 +273,7 @@ impl Shared {
         done(Op::Remove, Some(id), ran)
     }
 
-    fn new_worktree(&self, name: &str) -> Done {
+    fn new_worktree(&self, repo: &gix::Repository, name: &str) -> Done {
         let fail = |text: String| refused(Op::NewWorktree, None, text, false);
         if let Err(text) = valid_name(name) {
             return fail(text);
@@ -283,8 +281,7 @@ impl Shared {
         let Some(path) = new_worktree_path(&self.root, name).filter(|p| !p.exists()) else {
             return fail("that directory exists already".into());
         };
-        let base =
-            self.base_ref(&gix::open(&self.root).unwrap_or_else(|_| self.repo.to_thread_local()));
+        let base = self.base_ref(repo);
         let shown = path.to_string_lossy().into_owned();
         let mut ran =
             write_git(&self.root, &["worktree", "add", "-b", name, &shown, &base], WRITE_LIMIT);
@@ -329,7 +326,7 @@ impl Shared {
             Request::Rebase { id, busy } => self.rebase(repo, id, busy),
             Request::RebaseAll { busy } => return self.rebase_all(repo, &busy),
             Request::Remove { id, busy, force } => self.remove(repo, id, busy, force),
-            Request::NewWorktree { name } => self.new_worktree(&name),
+            Request::NewWorktree { name } => self.new_worktree(repo, &name),
             Request::TmuxSelect { pane } => {
                 self.tmux(Op::TmuxSelect, &pane, tmux_select_args(&pane))
             }

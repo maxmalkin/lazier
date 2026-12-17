@@ -24,6 +24,14 @@ pub(super) struct Row {
     pub busy_cmd: bool,
 }
 
+#[derive(Default)]
+pub(super) struct Recon {
+    pub metas: Vec<RowMeta>,
+    pub fresh: Vec<RowId>,
+    pub changed: Vec<RowId>,
+    pub gone: Vec<RowId>,
+}
+
 struct Snap {
     meta: RowMeta,
     base: Base,
@@ -134,9 +142,8 @@ impl State {
         before != self.overlaps
     }
 
-    pub fn reconcile(&mut self, facts: Vec<WtFact>) -> (Vec<RowMeta>, Vec<RowId>, Vec<RowId>) {
-        let mut metas = Vec::new();
-        let mut fresh = Vec::new();
+    pub fn reconcile(&mut self, facts: Vec<WtFact>) -> Recon {
+        let mut recon = Recon::default();
         let mut keep = BTreeSet::new();
         for fact in facts {
             let found = self.rows.iter().find(|(_, r)| r.meta.path == fact.path).map(|(k, _)| *k);
@@ -146,22 +153,27 @@ impl State {
             });
             let meta = meta_of(id, &fact);
             match self.rows.get_mut(&id) {
-                Some(row) => row.meta = meta.clone(),
+                Some(row) => {
+                    if row.meta != meta {
+                        recon.changed.push(id);
+                    }
+                    row.meta = meta.clone();
+                }
                 None => {
-                    fresh.push(id);
+                    recon.fresh.push(id);
                     self.rows.insert(id, new_row(meta.clone()));
                 }
             }
             keep.insert(id);
-            metas.push(meta);
+            recon.metas.push(meta);
         }
-        let gone: Vec<RowId> = self.rows.keys().filter(|k| !keep.contains(k)).copied().collect();
-        for id in &gone {
+        recon.gone = self.rows.keys().filter(|k| !keep.contains(k)).copied().collect();
+        for id in &recon.gone {
             if let Some(row) = self.rows.remove(id) {
                 row.live.store(false, Ordering::Release);
             }
         }
-        (metas, fresh, gone)
+        recon
     }
 }
 
@@ -322,28 +334,24 @@ impl Shared {
         let facts = read::worktree_facts(repo);
         let all: Vec<PathBuf> = facts.iter().map(|f| f.path.clone()).collect();
         *self.roots.write().unwrap_or_else(|e| e.into_inner()) = all;
-        let (metas, fresh, gone, moved) = {
+        let (recon, moved) = {
             let mut st = self.lock();
-            let (metas, fresh, gone) = st.reconcile(facts);
-            let moved = gone.iter().fold(false, |m, id| {
-                let before = st.overlaps.len();
-                st.overlaps.retain(|o| o.a != *id && o.b != *id);
-                m || before != st.overlaps.len()
-            });
-            (metas, fresh, gone, moved)
+            let recon = st.reconcile(facts);
+            let before = st.overlaps.len();
+            st.overlaps.retain(|o| !recon.gone.contains(&o.a) && !recon.gone.contains(&o.b));
+            let moved = before != st.overlaps.len();
+            (recon, moved)
         };
-        self.emit(SlopMsg::Rows(metas.clone()));
-        if moved || !gone.is_empty() {
+        self.emit(SlopMsg::Rows(recon.metas.clone()));
+        if moved {
             let overlaps = self.lock().overlaps.clone();
             self.emit(SlopMsg::Overlap(overlaps));
         }
-        for meta in metas.iter().filter(|m| fresh.contains(&m.id)) {
+        for meta in recon.metas.iter().filter(|m| recon.fresh.contains(&m.id)) {
             self.emit(SlopMsg::Agent(meta.id));
             self.start_row(meta);
         }
-        for meta in metas.iter().filter(|m| !fresh.contains(&m.id)) {
-            self.mark(meta.id, Hint::Full);
-        }
+        recon.changed.into_iter().for_each(|id| self.mark(id, Hint::Full));
     }
 
     fn start_row(self: &Arc<Self>, meta: &RowMeta) {
@@ -436,7 +444,7 @@ impl Shared {
 
 fn worker(shared: Arc<Shared>) {
     let mut repo = shared.repo.to_thread_local();
-    repo.object_cache_size(Some(16 * 1024 * 1024));
+    repo.object_cache_size(Some(8 * 1024 * 1024));
     while let Some(job) = shared.next_job() {
         let step = std::panic::AssertUnwindSafe(|| shared.run(&repo, job));
         let _ = std::panic::catch_unwind(step);

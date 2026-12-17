@@ -204,3 +204,17 @@ fn start_works_from_inside_a_linked_worktree() {
     let mut view = View::default();
     assert!(view.pump(&rx, 20, |v| v.rows.len() == 2 && v.sums.len() == 2));
 }
+
+#[test]
+fn adding_a_worktree_does_not_recompute_the_others() {
+    let fix = Fix::new();
+    let (_engine, rx, mut view) = boot(&fix, "main");
+    view.drain(&rx, 300);
+    let main = view.rows[0].id;
+    let before = view.counts[&main];
+    std::thread::sleep(Duration::from_millis(500));
+    let _extra = fix.tree("extra");
+    assert!(view.pump(&rx, 20, |v| v.rows.len() == 2 && v.sums.len() == 2));
+    view.drain(&rx, 800);
+    assert_eq!(view.counts[&main], before);
+}

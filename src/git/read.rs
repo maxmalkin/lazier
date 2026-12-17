@@ -488,7 +488,7 @@ pub fn tree_changes(repo: &gix::Repository, from: &str, to: &str) -> Option<Vec<
 
 fn memory_repo(repo: &gix::Repository) -> gix::Repository {
     let mut repo = repo.clone().with_object_memory();
-    repo.object_cache_size(Some(16 * 1024 * 1024));
+    repo.object_cache_size(Some(8 * 1024 * 1024));
     repo
 }
 
