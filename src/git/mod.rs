@@ -5,6 +5,7 @@ pub mod graph;
 pub mod patch;
 mod read;
 pub mod rebase;
+pub mod slop;
 #[cfg(test)]
 mod tests;
 pub mod watch;
@@ -265,11 +266,13 @@ pub struct Git {
     pub root: PathBuf,
     pub git_dir: PathBuf,
     alive: Arc<AtomicBool>,
+    watchers: [watch::Stopper; 2],
 }
 
 impl Drop for Git {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Release);
+        self.watchers.iter().for_each(watch::Stopper::stop);
     }
 }
 
@@ -337,8 +340,10 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
     let (repo, ev, log_root) = (shared.clone(), out.clone(), root.clone());
     std::thread::spawn(move || read::log_thread(repo, log_root, log_rx, ev));
     spawn_auto_fetch(root.clone(), out.clone());
-    watch::spawn(git_dir.clone(), out.clone());
-    watch::spawn_worktree(root.clone(), out.clone());
+    let watchers = [
+        watch::spawn(git_dir.clone(), out.clone()),
+        watch::spawn_worktree(root.clone(), out.clone()),
+    ];
 
     let worker_root = root.clone();
     let scanning = Arc::new(AtomicBool::new(false));
@@ -501,7 +506,7 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
         }
     });
 
-    Ok(Git { tx, log_tx, root, git_dir, alive })
+    Ok(Git { tx, log_tx, root, git_dir, alive, watchers })
 }
 
 /// How long to wait between one quiet fetch and the next. LAZIER_FETCH_SECS
@@ -815,8 +820,23 @@ fn submodules(root: &PathBuf) -> Vec<SubmoduleEntry> {
         .collect()
 }
 
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else { return path.to_path_buf() };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+pub(crate) fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    path.canonicalize().map(|p| plain_path(&p))
+}
+
 /// Put text on the clipboard. Each system has its own program for it.
-fn copy_to_clipboard(text: &str) -> Result<(), String> {
+pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), String> {
     let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbcopy", &[])]
     } else if cfg!(windows) {

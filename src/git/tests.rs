@@ -293,3 +293,33 @@ fn a_closed_worktree_sends_nothing() {
     repo.write("two.txt", "2\n");
     assert!(!dirty_arrives(&rx, std::time::Duration::from_secs(2)));
 }
+
+#[test]
+fn every_thread_ends_when_the_handle_drops_with_no_file_event() {
+    let repo = Repo::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let git = spawn(tx, &repo.dir).expect("start the workers");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    drop(git);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let closed = loop {
+        match rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
+            Ok(_) => {}
+            _ if std::time::Instant::now() > end => break false,
+            _ => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    };
+    assert!(closed, "a thread still holds the sender");
+}
+
+#[test]
+fn a_verbatim_windows_path_loses_its_prefix() {
+    use std::path::Path;
+    let plain = |s: &str| super::plain_path(Path::new(s)).to_string_lossy().into_owned();
+    assert_eq!(plain(r"\\?\C:\Users\x\repo"), r"C:\Users\x\repo");
+    assert_eq!(plain(r"\\?\UNC\server\share\repo"), r"\\server\share\repo");
+    assert_eq!(plain(r"\\?\Volume{1}\repo"), r"\\?\Volume{1}\repo");
+    assert_eq!(plain(r"C:\Users\x"), r"C:\Users\x");
+    assert_eq!(plain("/tmp/x"), "/tmp/x");
+}

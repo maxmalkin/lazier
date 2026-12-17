@@ -85,6 +85,62 @@ bottom shows the keys for the panel in focus.
 | `W` | Worktrees |
 | `@` | Command log: each command, its result, and its time |
 
+## Slop mode
+
+Slop mode is a full screen to watch many coding agents at once. Each agent
+works in its own git worktree. Run:
+
+```sh
+lazier --slop
+```
+
+Without `--slop`, lazier opens the normal view. Slop mode lands worktrees on
+the default branch of `origin`. If there is none, it uses `main`, then
+`master`.
+
+The board lists every worktree. The ones that need you come first. For each
+one you see what it changed, its diff, and which files clash with another
+worktree or with the base branch. The mouse works too: click a panel or a row,
+and scroll with the wheel.
+
+| Key | Does |
+|-----|------|
+| `j` `k` | Move between worktrees |
+| `enter` | Focus: one worktree in detail |
+| `L` | Land screen: land finished branches in order |
+| `a` | Agents screen: how each agent reports, and the hook status |
+| `J` `K` | Pick a file |
+| `t` | Go to the agent terminal (in tmux) |
+| `l` | Land the worktree |
+| `r` | Rebase it onto the base |
+| `R` | Rebase every worktree that is behind |
+| `b` | Copy a brief for the agent (Focus screen) |
+| `y` | Copy the brief (Land screen) |
+| `s` | Send the brief to the agent pane (Land screen, in tmux) |
+| `n` | New worktree (in tmux it opens a window, and runs the command in `LAZIER_AGENT` there) |
+| `d` | Remove the worktree |
+| `?` | All keys |
+| `q` | Quit |
+
+lazier knows what an agent does when the agent tells it. Without that, it
+guesses from file changes. There are three ways:
+
+```sh
+lazier hook install claude
+lazier hook install codex
+lazier hook install gemini
+lazier report waiting "need a decision"
+lazier run -- aider
+```
+
+`lazier hook install <agent>` writes the hooks into the settings of that
+agent. `lazier report` lets any script or agent say its state. `lazier run --`
+runs any command and notes when it starts and ends.
+
+An agent that shows as working, but sends nothing for 15 minutes and changes
+no file, shows as idle. Then you can land, rebase, or remove its worktree. To
+clear a stuck state at once, run `lazier report done` in that worktree.
+
 ## Features
 
 - **stage** by file, directory, hunk, or single line

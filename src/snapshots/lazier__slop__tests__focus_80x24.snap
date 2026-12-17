@@ -1,0 +1,28 @@
+---
+source: src/slop/tests.rs
+expression: t.backend()
+---
+" lazier · slop  › slop-board  /work/slop-board  branch slop-board · base main@5…"
+"● WAITING 2m  claude session 4f1c needs approval: Bash(cargo … Copy the brief: b"
+"┌[4]─Files vs main─────────────────────────────────────────────────────────────┃"
+"│C S W path                                                                    ┃"
+"│C · W src/ui/board.rs                                                  +201 −0┃"
+"│C S · src/app.rs                                  +146 −40  ▲ merge-tree-check┃"
+"│C · W src/event.rs                                       +22 −9  ▲ watcher-ids│"
+"│C · · src/main.rs                                                       +18 −2│"
+"└────────────────────────────────────────────────────────────────────────1 of 5┘"
+"┌[0]─Diff─src/ui/board.rs──────────────────────────────────────────────────────┐"
+"│── committed on slop-board (0000002) ──                                       │"
+"│@@ -0,0 +1,2 @@                                                               │"
+"│+committed one                                                                │"
+"│+committed two                                                                │"
+"│                                                                              │"
+"│── work tree, not committed ──                                                │"
+"│@@ -3,1 +3,1 @@                                                               │"
+"│-old line                                                                     │"
+"│+new line                                                                     │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"└──────────────────────────────────────────────────────────────────────────────┘"
+"Keys: ? | Back: <esc> | File: j/k | Full lazier here: <enter> | Land: l …       "

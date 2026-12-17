@@ -1,0 +1,28 @@
+---
+source: src/slop/tests.rs
+expression: t.backend()
+---
+" lazier · slop  › agents  how each worktree's agent tells lazier what it does   "
+"┌[1]─Worktrees─────────────────────────────────────────────────────────────────┃"
+"│worktree              agent    by      knows                                  ┃"
+"│slop-board            claude   hook    state, prompt, tools, approvals        ┃"
+"│merge-tree-check      claude   hook    state, prompt, tools, approvals        ┃"
+"│docs-slop             claude   hook    state, prompt, tools, approvals        ┃"
+"│watcher-ids           codex    report  the state and the last message         │"
+"│inotify-fallback      ?        seen    running or not, files it writes        │"
+"└────────────────────────────────────────────────────────────────────────1 of 7┘"
+"┌[5]─Hooks installed─event to state (i installs)───────────────────────────────┐"
+"│claude  ✕ 10 hooks missing                                                    │"
+"│  /home/max/.claude/settings.json                                             │"
+"│  SessionStart        no state: notes the session                             │"
+"│  UserPromptSubmit    working: the prompt                                     │"
+"│  PostToolUse         working: the tool and its target                        │"
+"│  PostToolUseFailure  working: the tool and its target                        │"
+"│  PermissionRequest   waiting: the tool that asks                             │"
+"│  Notification        waiting: only when it needs you                         │"
+"│  Stop                done: the last answer                                   │"
+"│  StopFailure         error: the failure text                                 │"
+"│  SubagentStop        no state: counts a subagent run                         │"
+"│  SessionEnd          exited                                                  │"
+"└──────────────────────────────────────────────────────────────────────────────┘"
+"Keys: ? | Move: j/k | Switch list: <tab> | Install hooks: i …                   "

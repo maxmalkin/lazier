@@ -323,3 +323,228 @@ pub fn log_thread(
         }
     }
 }
+
+pub struct WtFact {
+    pub path: std::path::PathBuf,
+    pub git_dir: std::path::PathBuf,
+    pub main: bool,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub locked: bool,
+    pub prunable: bool,
+}
+
+#[derive(Clone)]
+pub struct TreeChange {
+    pub path: String,
+    pub kind: char,
+    pub added: u32,
+    pub removed: u32,
+}
+
+pub struct CommitFact {
+    pub id: String,
+    pub subject: String,
+    pub time: i64,
+}
+
+fn real(path: &std::path::Path) -> std::path::PathBuf {
+    super::canonical(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn fact_of(repo: &gix::Repository, main: bool, locked: bool) -> Option<WtFact> {
+    Some(WtFact {
+        path: real(repo.workdir()?),
+        git_dir: real(repo.git_dir()),
+        main,
+        branch: head_name(repo),
+        head: repo.head_id().ok().map(|id| id.to_string()),
+        locked,
+        prunable: false,
+    })
+}
+
+fn gone_fact(main: &gix::Repository, proxy: &gix::worktree::Proxy<'_>) -> Option<WtFact> {
+    let git_dir = real(proxy.git_dir());
+    let text = std::fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
+    let (branch, sha) = parse_head(&text);
+    let head = sha.or_else(|| ref_id(main, branch.as_deref()?));
+    Some(WtFact {
+        path: proxy.base().ok()?,
+        git_dir,
+        main: false,
+        branch,
+        head,
+        locked: proxy.is_locked(),
+        prunable: true,
+    })
+}
+
+fn parse_head(text: &str) -> (Option<String>, Option<String>) {
+    let text = text.trim();
+    if let Some(name) = text.strip_prefix("ref: refs/heads/") {
+        return (Some(name.to_string()), None);
+    }
+    let sha = text.len() >= 40 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    (None, sha.then(|| text.to_string()))
+}
+
+pub fn main_repo(repo: &gix::Repository) -> gix::Repository {
+    repo.main_repo().unwrap_or_else(|_| repo.clone())
+}
+
+pub fn worktree_facts(repo: &gix::Repository) -> Vec<WtFact> {
+    let main = main_repo(repo);
+    let mut out: Vec<WtFact> = fact_of(&main, true, false).into_iter().collect();
+    for proxy in main.worktrees().unwrap_or_default() {
+        let fact = if proxy.is_prunable() {
+            gone_fact(&main, &proxy)
+        } else {
+            let locked = proxy.is_locked();
+            proxy
+                .into_repo_with_possibly_inaccessible_worktree()
+                .ok()
+                .and_then(|r| fact_of(&r, false, locked))
+        };
+        out.extend(fact);
+    }
+    out
+}
+
+fn oid(hex: &str) -> Option<gix::ObjectId> {
+    gix::ObjectId::from_hex(hex.as_bytes()).ok()
+}
+
+pub fn ref_id(repo: &gix::Repository, name: &str) -> Option<String> {
+    let local = format!("refs/heads/{name}");
+    let found = repo.rev_parse_single(local.as_str()).or_else(|_| repo.rev_parse_single(name));
+    let id = found.ok()?.object().ok()?.peel_to_commit().ok()?.id;
+    Some(id.to_string())
+}
+
+pub fn local_branch(repo: &gix::Repository, name: &str) -> bool {
+    repo.find_reference(format!("refs/heads/{name}").as_str()).is_ok()
+}
+
+pub fn origin_head(repo: &gix::Repository) -> Option<String> {
+    let reference = repo.find_reference("refs/remotes/origin/HEAD").ok()?;
+    match reference.target() {
+        gix::refs::TargetRef::Symbolic(name) => {
+            name.as_bstr().to_string().strip_prefix("refs/remotes/origin/").map(str::to_string)
+        }
+        gix::refs::TargetRef::Object(_) => None,
+    }
+}
+
+pub fn count_hidden(repo: &gix::Repository, tip: &str, hidden: &str) -> Option<u32> {
+    let walk = repo.rev_walk([oid(tip)?]).with_hidden([oid(hidden)?]).all().ok()?;
+    Some(walk.filter_map(Result::ok).count() as u32)
+}
+
+pub fn merge_base(repo: &gix::Repository, a: &str, b: &str) -> Option<String> {
+    let base = repo.merge_base(oid(a)?, oid(b)?).ok()??;
+    Some(base.detach().to_string())
+}
+
+pub fn commits_between(repo: &gix::Repository, tip: &str, hidden: &str) -> Vec<CommitFact> {
+    let (Some(tip), Some(hidden)) = (oid(tip), oid(hidden)) else { return Vec::new() };
+    let Ok(walk) = repo.rev_walk([tip]).with_hidden([hidden]).all() else { return Vec::new() };
+    walk.filter_map(Result::ok)
+        .map(|info| {
+            let commit = info.object().ok();
+            CommitFact {
+                id: info.id.to_hex_with_len(7).to_string(),
+                subject: commit
+                    .as_ref()
+                    .and_then(|c| c.message().ok())
+                    .map(|m| m.summary().to_string())
+                    .unwrap_or_default(),
+                time: commit.and_then(|c| c.time().ok()).map_or(0, |t| t.seconds),
+            }
+        })
+        .collect()
+}
+
+fn change_kind(change: &gix::object::tree::diff::Change<'_, '_, '_>) -> char {
+    use gix::object::tree::diff::Change;
+    match change {
+        Change::Addition { .. } => 'A',
+        Change::Deletion { .. } => 'D',
+        _ => 'M',
+    }
+}
+
+pub fn tree_changes(repo: &gix::Repository, from: &str, to: &str) -> Option<Vec<TreeChange>> {
+    let old = repo.find_commit(oid(from)?).ok()?.tree().ok()?;
+    let new = repo.find_commit(oid(to)?).ok()?.tree().ok()?;
+    let mut cache = repo.diff_resource_cache_for_tree_diff().ok()?;
+    let mut out = Vec::new();
+    let mut platform = old.changes().ok()?;
+    platform.options(|o| {
+        o.track_rewrites(None);
+    });
+    platform
+        .for_each_to_obtain_tree(&new, |change| {
+            if !change.entry_mode().is_tree() {
+                let counts =
+                    change.diff(&mut cache).ok().and_then(|mut p| p.line_counts().ok()).flatten();
+                let (added, removed) = counts.map_or((0, 0), |c| (c.insertions, c.removals));
+                let path = change.location().to_string();
+                out.push(TreeChange { path, kind: change_kind(&change), added, removed });
+            }
+            cache.clear_resource_cache_keep_allocation();
+            Ok(std::ops::ControlFlow::Continue(()))
+        })
+        .ok()?;
+    Some(out)
+}
+
+fn memory_repo(repo: &gix::Repository) -> gix::Repository {
+    let mut repo = repo.clone().with_object_memory();
+    repo.object_cache_size(Some(8 * 1024 * 1024));
+    repo
+}
+
+fn run_merge<'r>(
+    repo: &'r gix::Repository,
+    base: &str,
+    head: &str,
+) -> Option<gix::merge::tree::Outcome<'r>> {
+    let options = repo.tree_merge_options().ok()?;
+    let labels = gix::merge::blob::builtin_driver::text::Labels::default();
+    let out = repo.merge_commits(oid(base)?, oid(head)?, labels, options.into()).ok()?;
+    Some(out.tree_merge)
+}
+
+fn unresolved_paths(outcome: &gix::merge::tree::Outcome<'_>) -> Vec<String> {
+    let how = gix::merge::tree::TreatAsUnresolved::git();
+    let mut paths: Vec<String> = outcome
+        .conflicts
+        .iter()
+        .filter(|c| c.is_unresolved(how))
+        .map(|c| c.changes_in_resolution().0.location().to_string())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+pub fn merge_conflicts(repo: &gix::Repository, base: &str, head: &str) -> Option<Vec<String>> {
+    let repo = memory_repo(repo);
+    let outcome = run_merge(&repo, base, head)?;
+    Some(unresolved_paths(&outcome))
+}
+
+pub fn merge_text(repo: &gix::Repository, base: &str, head: &str, path: &str) -> Option<String> {
+    let repo = memory_repo(repo);
+    let mut outcome = run_merge(&repo, base, head)?;
+    let tree = outcome.tree.write().ok()?;
+    let entry = repo.find_tree(tree).ok()?.lookup_entry_by_path(path).ok()??;
+    let blob = repo.find_blob(entry.object_id()).ok()?;
+    Some(String::from_utf8_lossy(&blob.data).into_owned())
+}
+
+pub fn default_base(repo: &gix::Repository) -> Option<String> {
+    let main = main_repo(repo);
+    super::slop::pick_base(origin_head(&main), |b| local_branch(&main, b), head_name(&main))
+}

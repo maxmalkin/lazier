@@ -1,0 +1,28 @@
+---
+source: src/slop/tests.rs
+expression: t.backend()
+---
+" lazier · slop  /work/lazier  base main@5444296  6 agents  3 need you  6 clashes"
+"┌[1]─Agents────────────────────────────────────────────────────────────────────┐"
+"│● WAITING S slop-board  needs approval: Bash(ca…   2m +412 −96 ↑3 ↓0 ▲ overlap│"
+"│✓ DONE    E merge-tree-check  tests pass, ready …   6m +160 −1 ↑2 ↓1 ▲ overlap│"
+"│✓ DONE    D docs-slop  README section written          22m +57 −0 ↑1 ↓0 ▲ main│"
+"│◐ WORKING W watcher-ids  editing src/git/watch.rs  now +43 −16 ↑1 ↓0 ▲ overlap│"
+"│◐ WORKING I inotify-fallback  no hook: state fro…  40s +40 −12 ↑0 ↓0 ▲ overlap│"
+"│○ IDLE    M main  no hook: state from file changes             - +0 −0 ↑0 ↓0 ·│"
+"│○ EXITED  B bench-worktrees  process exited with co…   2d +31 −0 ↑4 ↓38 ▲ main│"
+"└────────────────────────────────────────────────────────────────────────1 of 7┘"
+"┌[3]─Changes vs main───────────┐┌[0]─Diff─src/ui/board.rs──────────────────────┐"
+"│A src/ui/board.rs      +201 −0││main...slop-board · 3 commits + work tree     │"
+"│M src/app.rs +146 −40 ▲ also …││@@ -19,6 +19,8 @@ pub enum Msg {              │"
+"│M src/event.rs +22 −9 ▲ also …││     Refresh,                                 │"
+"│M src/main.rs           +18 −2││     Dirty(Option<Vec<String>>),              │"
+"│M src/keys.rs          +25 −45││+    Lane(usize, Box<Msg>),                   │"
+"│                              ││ }                                            │"
+"│                              ││                                              │"
+"│                              ││@@ -27,17 +29,19 @@ pub struct Out {          │"
+"│                              ││     tx: Sender<Msg>,                         │"
+"│                              ││-    alive: Arc<AtomicBool>,                  │"
+"│                              ││+    lane: Option<usize>,                     │"
+"└────────────────────────1 of 5┘└──────────────────────────────────────────────┘"
+"Keys: ? | Focus: <enter> | Land screen: L | Agents: a | Land: l | Rebase: r …   "
