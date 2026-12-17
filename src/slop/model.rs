@@ -404,9 +404,7 @@ impl Model {
             SlopMsg::Watch { id, ok } => self.apply_watch(id, ok),
             SlopMsg::Commits { id, commits } => self.apply_commits(id, commits),
             SlopMsg::Diff(r) => self.apply_diff(*r),
-            SlopMsg::Conflict { seq, text, .. } => {
-                self.conflict.fill(seq, text.map(|t| conflict_lines(&t)));
-            }
+            SlopMsg::Conflict { seq, text } => self.apply_conflict(seq, text),
             SlopMsg::Brief(b) => self.apply_brief(*b),
             SlopMsg::Done(d) => self.on_done(d),
         }
@@ -450,6 +448,17 @@ impl Model {
             work: parse_diff(&r.work),
         };
         self.diff.fill(r.seq, view);
+    }
+
+    fn apply_conflict(&mut self, seq: u64, text: Option<String>) {
+        let theirs = self
+            .conflict
+            .asking(seq)
+            .and_then(|(id, _)| self.row(*id))
+            .map(Row::name)
+            .unwrap_or_default();
+        let ours = self.base.name.clone();
+        self.conflict.fill(seq, text.map(|t| conflict_lines(&t, &ours, &theirs)));
     }
 
     fn apply_brief(&mut self, b: BriefReply) {

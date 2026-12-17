@@ -1096,3 +1096,13 @@ fn cut_middle_keeps_the_end_of_a_path() {
     assert_eq!(cut, "/ho…ier-repo");
     assert_eq!(cut.chars().count(), 12);
 }
+
+#[test]
+fn the_land_conflict_shows_the_base_and_the_branch_on_the_markers() {
+    let mut m = sample();
+    open_land(&mut m, 160, 45);
+    key(&mut m, 'j');
+    let text = screen_text(&mut m, 160, 45);
+    assert!(text.contains("<<<<<<< main"), "{text}");
+    assert!(text.contains(">>>>>>> docs-slop"), "{text}");
+}

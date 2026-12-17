@@ -33,6 +33,10 @@ impl<K: PartialEq + Clone, V> Cache<K, V> {
         true
     }
 
+    pub fn asking(&self, seq: u64) -> Option<&K> {
+        self.asked.as_ref().filter(|a| a.2 == seq).map(|a| &a.0)
+    }
+
     pub fn get(&self, key: &K) -> Option<&V> {
         self.have.as_ref().filter(|(k, _, _)| k == key).map(|(_, _, v)| v)
     }
