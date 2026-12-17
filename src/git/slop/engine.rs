@@ -467,10 +467,10 @@ impl Engine {
             main.workdir().ok_or_else(|| anyhow::anyhow!("a bare repository has no work tree"))?;
         let root = crate::git::canonical(root)?;
         let common = crate::git::canonical(main.common_dir())?;
-        let name = base
-            .map(str::to_string)
-            .or_else(|| read::default_base(&main))
-            .ok_or_else(|| anyhow::anyhow!("no base branch found, name one with --base"))?;
+        let name =
+            base.map(str::to_string).or_else(|| read::default_base(&main)).ok_or_else(|| {
+                anyhow::anyhow!("no base branch found; create a main or master branch")
+            })?;
         let id = read::ref_id(&main, &name)
             .ok_or_else(|| anyhow::anyhow!("the base branch {name} does not exist"))?;
         let info = RepoInfo {

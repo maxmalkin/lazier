@@ -72,11 +72,11 @@ fn mouse_off_on_panic() {
     }));
 }
 
-pub fn run(terminal: &mut DefaultTerminal, base: Option<&str>) -> Result<()> {
+pub fn run(terminal: &mut DefaultTerminal) -> Result<()> {
     mouse_off_on_panic();
     let (tx, rx) = mpsc::channel();
     let cwd = std::env::current_dir()?;
-    let engine = Engine::start(tx.clone(), &cwd, base)?;
+    let engine = Engine::start(tx.clone(), &cwd, None)?;
     let pause = Arc::new(AtomicBool::new(false));
     event::spawn_input(tx.clone(), pause.clone());
     execute!(std::io::stdout(), EnableMouseCapture)?;

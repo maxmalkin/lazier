@@ -259,7 +259,7 @@ pub fn commits_of(id: RowId) -> Vec<CommitLine> {
         2 => vec![
             c("b71c2e0", "feat: draw the board rows", 1400),
             c("3c0e7aa", "feat: give each worktree an id", 1700),
-            c("0d9a4f1", "feat: read --mode slop", 2000),
+            c("0d9a4f1", "feat: read --slop", 2000),
         ],
         _ => vec![c("77b02d4", "docs: describe slop mode", 1300)],
     }

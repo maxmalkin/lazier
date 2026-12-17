@@ -10,7 +10,7 @@ expression: t.backend()
 "│✓ DONE    E merge-tree-check  claude · hook                 6m││ 20m » add a board for many agents        hook││M src/main.rs                           +18 −2│"
 "│  tests pass, ready to land                                   ││ 23m ◆ b71c2e0 feat: draw the board rows   git││M src/keys.rs                          +25 −45│"
 "│  2 files +160 −1 ↑2 ↓1  ▁▁█▁▁▁▁▁▁▁                  ▲ overlap││ 28m ◆ 3c0e7aa feat: give each worktree a… git││                                              │"
-"│✓ DONE    D docs-slop  claude · hook                       22m││ 33m ◆ 0d9a4f1 feat: read --mode slop      git││                                              │"
+"│✓ DONE    D docs-slop  claude · hook                       22m││ 33m ◆ 0d9a4f1 feat: read --slop           git││                                              │"
 "│  README section written                                      ││                                              ││                                              │"
 "│  1 file +57 −0 ↑1 ↓0  ▁▁▁▁▁▁▁▁▁▁                       ▲ main││                                              ││                                              │"
 "│◐ WORKING W watcher-ids  codex · report                    now││                                              ││                                              │"

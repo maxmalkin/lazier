@@ -14,32 +14,23 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage:
-  lazier [--mode base|slop] [--base <branch>] [path]
+  lazier [--slop] [path]
   lazier hook <agent>
   lazier hook install <agent> [--file <path>]
   lazier report [--agent <name>] <state> [message]
   lazier run -- <cmd> [args...]
 agents: claude, codex, gemini
-states: working, waiting, done, error, exited
---base works only with --mode slop";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Base,
-    Slop,
-}
+states: working, waiting, done, error, exited";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
-    pub mode: Mode,
-    pub base: Option<String>,
+    pub slop: bool,
     pub path: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Cmd {
     Open(Args),
-    Help,
     Ignore,
     Hook(String),
     HookInstall { agent: String, file: Option<String> },
@@ -58,36 +49,16 @@ fn flag_value(
     Ok(arg.strip_prefix(&format!("{name}=")).map(str::to_string))
 }
 
-fn parse_mode(text: &str) -> Result<Mode, String> {
-    match text {
-        "base" => Ok(Mode::Base),
-        "slop" => Ok(Mode::Slop),
-        other => Err(format!("unknown mode '{other}'")),
-    }
-}
-
 fn parse_open(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { mode: Mode::Base, base: None, path: None };
-    let mut rest = args.iter();
-    let mut flags = true;
-    while let Some(arg) = rest.next() {
-        if flags && arg == "--" {
-            flags = false;
-        } else if flags && let Some(v) = flag_value(arg, "--mode", &mut rest)? {
-            out.mode = parse_mode(&v)?;
-        } else if flags && let Some(v) = flag_value(arg, "--base", &mut rest)? {
-            if v.is_empty() {
-                return Err("--base needs a value".to_string());
-            }
-            out.base = Some(v);
-        } else if flags && arg.starts_with('-') && arg.len() > 1 {
+    let mut out = Args { slop: false, path: None };
+    for arg in args {
+        if arg == "--slop" {
+            out.slop = true;
+        } else if arg.starts_with('-') {
             return Err(format!("unknown option '{arg}'"));
         } else if out.path.replace(arg.clone()).is_some() {
             return Err("only one path is allowed".to_string());
         }
-    }
-    if out.base.is_some() && out.mode != Mode::Slop {
-        return Err("--base works only with --mode slop".to_string());
     }
     Ok(out)
 }
@@ -148,7 +119,6 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
         Some((first, rest)) if first == "hook" => parse_hook(rest),
         Some((first, rest)) if first == "report" => parse_report(rest),
         Some((first, rest)) if first == "run" => parse_run(rest),
-        Some((first, _)) if first == "--help" || first == "-h" => Ok(Cmd::Help),
         _ => parse_open(args).map(Cmd::Open),
     }
 }
@@ -192,12 +162,12 @@ fn open(args: &Args) -> anyhow::Result<ExitCode> {
     if let Some(dir) = &args.path {
         std::env::set_current_dir(dir)?;
     }
-    if args.mode == Mode::Slop {
+    if args.slop {
         if !slop::git_found() {
             eprintln!("lazier: git was not found in PATH");
             return Ok(ExitCode::from(1));
         }
-        ratatui::run(|terminal| slop::run(terminal, args.base.as_deref()))?;
+        ratatui::run(slop::run)?;
         return Ok(ExitCode::SUCCESS);
     }
     let mut app = app::App::new();
@@ -208,10 +178,6 @@ fn open(args: &Args) -> anyhow::Result<ExitCode> {
 fn run_command(cmd: Cmd) -> anyhow::Result<ExitCode> {
     Ok(match cmd {
         Cmd::Open(args) => return open(&args),
-        Cmd::Help => {
-            println!("{USAGE}");
-            ExitCode::SUCCESS
-        }
         Cmd::Ignore => ExitCode::SUCCESS,
         Cmd::Hook(name) => {
             std::panic::set_hook(Box::new(|_| {}));
@@ -257,40 +223,40 @@ mod tests {
         parse(&owned)
     }
 
-    fn open_args(mode: Mode, base: Option<&str>, path: Option<&str>) -> Cmd {
-        Cmd::Open(Args { mode, base: base.map(str::to_string), path: path.map(str::to_string) })
+    fn open_args(slop: bool, path: Option<&str>) -> Cmd {
+        Cmd::Open(Args { slop, path: path.map(str::to_string) })
     }
 
     #[test]
     fn plain_start_stays_as_it_was() {
-        assert_eq!(p(&[]), Ok(open_args(Mode::Base, None, None)));
-        assert_eq!(p(&["/repo"]), Ok(open_args(Mode::Base, None, Some("/repo"))));
-        assert_eq!(p(&["--mode", "base", "/repo"]), Ok(open_args(Mode::Base, None, Some("/repo"))));
-        assert_eq!(p(&["--mode=base"]), Ok(open_args(Mode::Base, None, None)));
+        assert_eq!(p(&[]), Ok(open_args(false, None)));
+        assert_eq!(p(&["/repo"]), Ok(open_args(false, Some("/repo"))));
     }
 
     #[test]
-    fn slop_mode_takes_a_base_and_a_path() {
-        assert_eq!(p(&["--mode", "slop"]), Ok(open_args(Mode::Slop, None, None)));
-        let want = open_args(Mode::Slop, Some("dev"), Some("/repo"));
-        assert_eq!(p(&["--mode", "slop", "--base", "dev", "/repo"]), Ok(want));
-        let want = open_args(Mode::Slop, Some("dev"), Some("/repo"));
-        assert_eq!(p(&["/repo", "--base=dev", "--mode=slop"]), Ok(want));
-        assert_eq!(p(&["--", "--odd"]), Ok(open_args(Mode::Base, None, Some("--odd"))));
+    fn slop_flag_takes_a_path_before_or_after() {
+        assert_eq!(p(&["--slop"]), Ok(open_args(true, None)));
+        assert_eq!(p(&["--slop", "/repo"]), Ok(open_args(true, Some("/repo"))));
+        assert_eq!(p(&["/repo", "--slop"]), Ok(open_args(true, Some("/repo"))));
     }
 
     #[test]
-    fn bad_start_arguments_are_errors() {
-        let bad: [&[&str]; 9] = [
+    fn every_other_start_argument_is_refused() {
+        let bad: [&[&str]; 14] = [
+            &["--mode", "slop"],
+            &["--mode=slop"],
             &["--mode"],
-            &["--mode", "fast"],
-            &["--mode=Slop"],
+            &["--mode", "base"],
             &["--base", "dev"],
-            &["--mode", "base", "--base", "dev"],
-            &["--mode", "slop", "--base"],
-            &["--mode", "slop", "--base="],
+            &["--base=dev"],
+            &["--slop", "--base", "dev"],
+            &["--help"],
+            &["-h"],
+            &["--"],
+            &["-"],
             &["--wat"],
             &["a", "b"],
+            &["--slop", "a", "b"],
         ];
         for args in bad {
             assert!(p(args).is_err(), "{args:?}");
@@ -298,8 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn help_and_hook_commands() {
-        assert_eq!(p(&["--help"]), Ok(Cmd::Help));
+    fn hook_commands() {
         assert_eq!(p(&["hook", "claude"]), Ok(Cmd::Hook("claude".into())));
         assert_eq!(p(&["hook", "codex"]), Ok(Cmd::Hook("codex".into())));
         let want = Cmd::HookInstall { agent: "gemini".into(), file: None };
