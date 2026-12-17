@@ -8,13 +8,24 @@ impl Model {
         if r.meta.main {
             return self.say(false, "this is the base branch: nothing to land");
         }
-        let text = format!(
-            "Land {} onto {}?\nIt is rebased first, then {} moves forward.",
-            r.name(),
-            self.base.name,
-            self.base.name
+        let base = &self.base.name;
+        let mut text = format!(
+            "Land {} onto {base}?\nIt is rebased first, then {base} moves forward.",
+            r.name()
         );
+        text.push_str(&self.holder_note(id));
         self.overlay = Overlay::Confirm { text, then: Then::Land(id), armed: true };
+    }
+
+    fn holder_note(&self, skip: RowId) -> String {
+        let base = &self.base.name;
+        let holder =
+            self.rows.iter().find(|r| r.id() != skip && r.branch().as_deref() == Some(base));
+        let Some(h) = holder else {
+            return format!("\nNo worktree has {base} checked out: only the branch moves.");
+        };
+        let path = super::view::cut_middle(&h.meta.path.to_string_lossy(), 60);
+        format!("\nThe files of the worktree with {base} checked out change:\n{path}")
     }
 
     pub fn confirm_remove(&mut self, id: RowId) {

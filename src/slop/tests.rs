@@ -849,6 +849,18 @@ fn a_failed_remove_asks_for_force_with_f() {
 }
 
 #[test]
+fn the_land_prompt_names_the_worktree_that_has_the_base() {
+    let mut m = sample();
+    m.select_row(2);
+    key(&mut m, 'l');
+    let Overlay::Confirm { text, .. } = &m.overlay else { panic!("no prompt") };
+    let holder = m.row(1).unwrap().meta.path.to_string_lossy().into_owned();
+    assert!(text.contains("files of the worktree with main checked out change"), "{text}");
+    assert!(text.lines().last().unwrap().ends_with(&holder), "{text}");
+    assert!(text.lines().count() <= 5, "{text}");
+}
+
+#[test]
 fn the_force_prompt_lists_every_reason() {
     use crate::git::slop::{Done, Op, SlopMsg};
     let mut m = sample();
