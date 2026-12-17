@@ -11,8 +11,11 @@
 [![ci](https://github.com/maxmalkin/lazier/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmalkin/lazier/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/maxmalkin/lazier?color=green)](https://github.com/maxmalkin/lazier/releases)
 [![crates.io](https://img.shields.io/crates/v/lazier?color=orange)](https://crates.io/crates/lazier)
+[![downloads](https://img.shields.io/crates/d/lazier)](https://crates.io/crates/lazier)
 [![msrv](https://img.shields.io/badge/msrv-1.88-blue)](https://www.rust-lang.org)
+[![platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows-blue)](https://github.com/maxmalkin/lazier/releases)
 [![license](https://img.shields.io/github/license/maxmalkin/lazier?color=blue)](LICENSE)
+[![Built With Ratatui](https://ratatui.rs/built-with-ratatui/badge.svg)](https://ratatui.rs/)
 
 A fast terminal user interface for git. Rust, [ratatui](https://ratatui.rs),
 and [gitoxide](https://github.com/GitoxideLabs/gitoxide).
