@@ -1398,3 +1398,34 @@ fn the_board_header_names_its_sort_when_it_fits() {
     assert!(!small.lines().next().unwrap().contains("sort:"));
     assert!(small.lines().next().unwrap().contains("6 clashes"));
 }
+
+#[test]
+fn the_land_screen_lists_rows_that_are_not_in_the_queue() {
+    let mut m = sample();
+    let full = super::view::not_queued_text(&m, 200).unwrap();
+    assert_eq!(full, "Not in the queue: inotify-fallback (working)");
+    m.row_mut(6).unwrap().summary.as_mut().unwrap().behind = 4;
+    let behind = super::view::not_queued_text(&m, 200).unwrap();
+    assert_eq!(behind, "Not in the queue: inotify-fallback (working, 4 behind)");
+    let cut = super::view::not_queued_text(&m, 30).unwrap();
+    assert!(cut.ends_with('…') && cut.chars().count() <= 30, "{cut}");
+    m.row_mut(6).unwrap().summary.as_mut().unwrap().ahead = 1;
+    assert_eq!(super::view::not_queued_text(&m, 200), None);
+}
+
+#[test]
+fn the_after_panel_shows_only_where_it_fits_and_takes_no_focus() {
+    let mut m = sample();
+    open_land(&mut m, 160, 45);
+    let text = screen_text(&mut m, 160, 45);
+    assert!(text.contains("[5]─After a branch lands"));
+    assert!(text.contains("Rebase the clean rows that are behind with R."));
+    key(&mut m, '5');
+    assert_eq!(m.focus, 1);
+    for (w, h) in [(80, 24), (120, 30)] {
+        let mut m = sample();
+        open_land(&mut m, w, h);
+        let text = screen_text(&mut m, w, h);
+        assert!(!text.contains("After a branch lands"), "{w}x{h}");
+    }
+}

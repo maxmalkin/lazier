@@ -124,21 +124,32 @@ fn focus(m: &Model, body: Rect, big: bool) -> Vec<Pane> {
     vec![pane(1, p1), pane(2, p2), pane(3, p3), pane(4, p4), pane(0, p0)]
 }
 
+pub const AFTER_LINES: u16 = 4;
+
 fn land(m: &Model, body: Rect, big: bool) -> Vec<Pane> {
+    let note = u16::from(!m.not_queued().is_empty());
     let rows = m.queue().len() as u16;
     if !big {
-        let top_h = clamp_h(rows * 2 + 3, 5, body.height * 11 / 20);
+        let top_h = clamp_h(rows * 2 + 3 + note, 5, body.height * 11 / 20);
         let lower = if (2..=4).contains(&m.lower) { m.lower } else { 4 };
         return lower_only(body, top_h, 1, lower);
     }
     let [left, right] =
         Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(body);
-    let q_h = clamp_h(rows * 2 + 3, 8, body.height * 11 / 20);
-    let [p1, p2] = Layout::vertical([Constraint::Length(q_h), Constraint::Fill(1)]).areas(left);
+    let q_h = clamp_h(rows * 2 + 3 + note, 8, body.height * 11 / 20);
+    let after_h = if body.height >= q_h + 12 + AFTER_LINES + 2 { AFTER_LINES + 2 } else { 0 };
+    let [p1, p2, p5] = Layout::vertical([
+        Constraint::Length(q_h),
+        Constraint::Fill(1),
+        Constraint::Length(after_h),
+    ])
+    .areas(left);
     let brief_h = clamp_h(body.height * 2 / 5, 7, 14);
     let [p3, p4] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(brief_h)]).areas(right);
-    vec![pane(1, p1), pane(2, p2), pane(3, p3), pane(4, p4)]
+    let mut v = vec![pane(1, p1), pane(2, p2), pane(3, p3), pane(4, p4)];
+    v.extend((after_h > 0).then(|| pane(5, p5)));
+    v
 }
 
 fn agents(m: &Model, body: Rect, big: bool) -> Vec<Pane> {

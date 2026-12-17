@@ -119,6 +119,7 @@ pub fn render(frame: &mut Frame, m: &Model, _marks: &Marks) {
             1 => queue(frame, p, m, &rows, on),
             2 => touches(frame, p, m, &rows, on),
             3 => conflict(frame, p, m, &rows, on),
+            5 => after(frame, p),
             _ => brief(frame, p, m, &rows, on),
         }
     }
@@ -147,6 +148,46 @@ fn queue(frame: &mut Frame, p: Pane, m: &Model, rows: &[LandRow], on: bool) {
         };
         frame.render_widget(ratatui::widgets::Paragraph::new(note), rect);
     }
+    not_in_queue(frame, p, m, rows.len());
+}
+
+const AFTER: [&str; 4] = [
+    "1  The base moves and every row is checked again.",
+    "2  Rows that now clash turn red: copy them a brief with y.",
+    "3  Remove the landed worktree and its branch with d.",
+    "4  Rebase the clean rows that are behind with R.",
+];
+
+fn after(frame: &mut Frame, p: Pane) {
+    let lines: Vec<Line<'static>> = AFTER.iter().map(|l| Line::from(dim(*l))).collect();
+    text_panel(frame, p.rect, "[5]─After a branch lands", false, &lines, 0);
+}
+
+pub fn not_queued_text(m: &Model, width: usize) -> Option<String> {
+    let out = m.not_queued();
+    if out.is_empty() {
+        return None;
+    }
+    let one = |r: &&Row| {
+        let word = badge(r.kind(m.now)).0.split_once(' ').map_or("", |(_, w)| w).to_lowercase();
+        match r.summary.as_ref().map_or(0, |s| s.behind) {
+            0 => format!("{} ({word})", r.name()),
+            n => format!("{} ({word}, {n} behind)", r.name()),
+        }
+    };
+    let names: Vec<String> = out.iter().map(one).collect();
+    Some(crate::ui::shorten(&format!("Not in the queue: {}", names.join(", ")), width))
+}
+
+fn not_in_queue(frame: &mut Frame, p: Pane, m: &Model, queued: usize) {
+    let inner = ratatui::widgets::Block::bordered().inner(p.rect);
+    let used = if queued == 0 { 2 } else { 1 + 2 * queued as u16 };
+    let Some(text) = not_queued_text(m, inner.width as usize).filter(|_| used < inner.height)
+    else {
+        return;
+    };
+    let rect = ratatui::layout::Rect { y: inner.y + used, height: 1, ..inner };
+    frame.render_widget(ratatui::widgets::Paragraph::new(Line::from(dim(text))), rect);
 }
 
 struct Cols {

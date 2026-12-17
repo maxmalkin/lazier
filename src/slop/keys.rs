@@ -197,6 +197,9 @@ impl Model {
     }
 
     fn land_panel(&mut self, panel: u8) {
+        if panel > 4 {
+            return;
+        }
         let old = self.lower;
         if panel >= 2 {
             self.lower = panel;

@@ -836,6 +836,18 @@ impl Model {
         q
     }
 
+    pub fn not_queued(&self) -> Vec<&Row> {
+        let base = &self.base.name;
+        let skip = |r: &&Row| {
+            r.meta.main
+                || r.meta.prunable
+                || r.summary.is_none()
+                || r.ahead() > 0
+                || r.branch().as_deref() == Some(base.as_str())
+        };
+        self.sorted().filter(|r| !skip(r)).collect()
+    }
+
     pub fn path_of(&self, id: RowId) -> Option<&Path> {
         self.row(id).map(|r| r.meta.path.as_path())
     }

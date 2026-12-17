@@ -203,6 +203,8 @@ pub fn clash_count_pair(m: &Model) -> (usize, usize) {
 #[cfg(test)]
 pub use agents::hook_lines_for_test;
 #[cfg(test)]
+pub use land::not_queued_text;
+#[cfg(test)]
 pub fn grid_lines_for_test(m: &Model, width: usize) -> Vec<String> {
     let lines = board::grid_lines(m, width);
     lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
