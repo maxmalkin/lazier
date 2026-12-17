@@ -178,3 +178,19 @@ fn a_summary_of_one_row_is_quick() {
     summary(&fix, &tree, Hint::Full, &mut cache, &[]);
     assert!(start.elapsed() < std::time::Duration::from_secs(3), "{:?}", start.elapsed());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_the_work_tree_does_not_block_the_count() {
+    let fix = Fix::new();
+    let tree = fix.tree("feat");
+    let made = std::process::Command::new("mkfifo").arg(tree.join("pipe")).status().unwrap();
+    assert!(made.success());
+    write_in(&tree, "plain.txt", "a\nb\n");
+    let start = std::time::Instant::now();
+    assert_eq!(super::rows::line_count(&tree.join("pipe")), 0);
+    assert_eq!(super::rows::line_count(&tree.join("plain.txt")), 2);
+    let s = summary(&fix, &tree, Hint::Full, &mut Cache::default(), &[]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert!(s.files.iter().any(|f| f.path == "plain.txt"));
+}

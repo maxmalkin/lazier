@@ -138,6 +138,10 @@ pub fn marks_of(
 }
 
 pub fn line_count(path: &Path) -> u32 {
+    let regular = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
+    if !regular {
+        return 0;
+    }
     let mut data = Vec::new();
     let Ok(file) = std::fs::File::open(path) else { return 0 };
     if file.take(COUNT_LIMIT).read_to_end(&mut data).is_err() {

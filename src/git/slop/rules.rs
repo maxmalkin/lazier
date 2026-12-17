@@ -155,7 +155,12 @@ pub fn tmux_select_args(pane: &str) -> Vec<Vec<String>> {
 }
 
 pub fn tmux_send_args(pane: &str, text: &str) -> Vec<String> {
-    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let plain: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+    let mut flat: String = plain.chars().filter(|c| !c.is_control()).collect();
+    flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.ends_with(';') {
+        flat.push(' ');
+    }
     ["send-keys", "-t", pane, "-l", "--"].iter().map(|s| s.to_string()).chain([flat]).collect()
 }
 
@@ -385,6 +390,15 @@ mod tests {
             vec!["new-window", "-c", "/w/x", "claude"]
         );
         assert_eq!(tmux_window_args(Path::new("/w/x"), None), vec!["new-window", "-c", "/w/x"]);
+    }
+
+    #[test]
+    fn tmux_text_has_no_control_bytes_and_no_final_semicolon() {
+        let args = tmux_send_args("%3", "a\u{1b}[31m b\u{3}c\td\r\ne\u{7f}f \u{85}g");
+        assert_eq!(args[5], "a[31m bc d ef g");
+        assert!(!args[5].chars().any(|c| c.is_control()));
+        assert_eq!(tmux_send_args("%3", "go;")[5], "go; ");
+        assert_eq!(tmux_send_args("%3", "go;  \n")[5], "go; ");
     }
 
     #[test]
