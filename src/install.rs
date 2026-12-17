@@ -26,12 +26,21 @@ struct Plan {
 
 type Piece = (Option<String>, Json);
 
+pub fn quote_path(path: &str, windows: bool) -> String {
+    let path = if windows { path.replace('\\', "/") } else { path.to_string() };
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
 pub fn command_for(exe: &Path, agent: &str) -> String {
-    let path = exe.to_string_lossy();
-    if path.contains(|c: char| c.is_whitespace() || c == '"') {
-        format!("\"{path}\" hook {agent}")
-    } else {
-        format!("{path} hook {agent}")
+    let quoted = quote_path(&exe.to_string_lossy(), cfg!(windows));
+    format!("{quoted} hook {agent}")
+}
+
+fn unquote_path(text: &str) -> String {
+    let text = text.trim();
+    match text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
+        Some(inner) => inner.replace("'\\''", "'"),
+        None => text.trim_matches('"').to_string(),
     }
 }
 
@@ -115,8 +124,8 @@ fn is_ours(cmd: &str, agent: &str) -> bool {
     let Some(head) = cmd.trim().strip_suffix(&tail) else {
         return false;
     };
-    let exe = head.trim().trim_matches('"');
-    Path::new(exe).file_stem().is_some_and(|s| s == "lazier")
+    let exe = unquote_path(head);
+    Path::new(&exe).file_stem().is_some_and(|s| s == "lazier")
 }
 
 fn array_items<'a>(node: &'a Node, what: &str) -> Result<&'a [Node], String> {
@@ -575,21 +584,85 @@ mod tests {
 
     #[test]
     fn builds_the_hook_command() {
-        assert_eq!(
-            command_for(Path::new("/opt/bin/lazier"), "claude"),
-            "/opt/bin/lazier hook claude"
-        );
-        assert_eq!(
-            command_for(Path::new("/my apps/lazier"), "codex"),
-            "\"/my apps/lazier\" hook codex"
-        );
+        if cfg!(unix) {
+            assert_eq!(
+                command_for(Path::new("/opt/bin/lazier"), "claude"),
+                "'/opt/bin/lazier' hook claude"
+            );
+            assert_eq!(
+                command_for(Path::new("/my apps/lazier"), "codex"),
+                "'/my apps/lazier' hook codex"
+            );
+        }
         assert!(hook_command("gemini").ends_with(" hook gemini"));
+    }
+
+    #[test]
+    fn quotes_a_path_for_the_shell() {
+        assert_eq!(quote_path("/a b/it's", false), "'/a b/it'\\''s'");
+        assert_eq!(quote_path("a\\b", false), "'a\\b'");
+    }
+
+    #[test]
+    fn writes_a_windows_path_with_forward_slashes() {
+        let text = quote_path("C:\\Users\\me\\.cargo\\bin\\lazier.exe", true);
+        assert_eq!(text, "'C:/Users/me/.cargo/bin/lazier.exe'");
+        let cmd = format!("{text} hook claude");
+        assert!(is_ours(&cmd, "claude"));
+        assert_eq!(quote_path("C:\\it's\\x", true), "'C:/it'\\''s/x'");
+    }
+
+    #[test]
+    fn knows_its_own_command_in_every_form() {
         assert!(is_ours("/a/lazier hook claude", "claude"));
         assert!(is_ours("\"/my apps/lazier\" hook claude", "claude"));
+        assert!(is_ours("'/my apps/lazier' hook claude", "claude"));
+        assert!(is_ours("'/it'\\''s/lazier' hook claude", "claude"));
         assert!(is_ours("C:\\bin\\lazier.exe hook claude", "claude") || cfg!(unix));
         assert!(!is_ours("/a/lazier hook codex", "claude"));
         assert!(!is_ours("/a/other hook claude", "claude"));
+        assert!(!is_ours("'/a/other' hook claude", "claude"));
         assert!(!is_ours("lazier hook claude --x", "claude"));
+    }
+
+    #[cfg(unix)]
+    fn run_written_command(dir_name: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("quote").join(dir_name);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("lazier");
+        fs::write(&exe, "#!/bin/sh\necho \"ran:$#:$1:$2\"\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = dir.join("s.json");
+        let command = command_for(&exe, "claude");
+        install("claude", &settings, &command).unwrap();
+        let text = fs::read_to_string(&settings).unwrap();
+        assert_eq!(commands_in(&text, "Stop"), vec![command.clone()]);
+        assert!(is_ours(&command, "claude"));
+        let out = std::process::Command::new("sh").arg("-c").arg(&command).output().unwrap();
+        assert!(out.status.success(), "{dir_name}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_written_command_runs_for_odd_folder_names() {
+        let names = [
+            "plain",
+            "with space",
+            "sq'uote",
+            "dq\"uote",
+            "dollar$HOME",
+            "bt`id`",
+            "semi;colon",
+            "a&b",
+            "back\\slash",
+            "all ' \" $HOME `id` ; & \\ end",
+            "caf\u{e9}",
+        ];
+        for name in names {
+            assert_eq!(run_written_command(name), "ran:2:hook:claude", "{name}");
+        }
     }
 
     #[test]
