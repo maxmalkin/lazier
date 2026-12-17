@@ -72,12 +72,10 @@ pub fn hints(tmux: bool) -> Vec<(&'static str, &'static str)> {
 }
 
 fn branch_label(r: &Row) -> (&'static str, String) {
-    let attached = r.summary.as_ref().map_or(r.meta.branch.is_some(), |s| s.branch.is_some());
-    if attached {
+    if r.branch().is_some() {
         return ("branch ", r.name());
     }
-    let head = r.summary.as_ref().map_or(r.meta.head.as_str(), |s| s.head.as_str());
-    ("detached at ", head.chars().take(7).collect())
+    ("detached at ", r.head_id().chars().take(7).collect())
 }
 
 fn render_banner(frame: &mut Frame, area: Rect, m: &Model, r: &Row, marks: &Marks) {

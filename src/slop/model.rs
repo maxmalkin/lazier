@@ -93,12 +93,22 @@ impl Row {
         self.meta.id
     }
 
+    pub fn branch(&self) -> Option<String> {
+        match &self.summary {
+            Some(s) if !self.meta.prunable => s.branch.clone(),
+            _ => self.meta.branch.clone(),
+        }
+    }
+
+    pub fn head_id(&self) -> String {
+        match &self.summary {
+            Some(s) if !self.meta.prunable && !s.head.is_empty() => s.head.clone(),
+            _ => self.meta.head.clone(),
+        }
+    }
+
     pub fn name(&self) -> String {
-        let branch = match &self.summary {
-            Some(s) => s.branch.clone(),
-            None => self.meta.branch.clone(),
-        };
-        branch.unwrap_or_else(|| self.meta.name.clone())
+        self.branch().unwrap_or_else(|| self.meta.name.clone())
     }
 
     pub fn file_change(&self) -> u64 {

@@ -1281,3 +1281,20 @@ fn the_panic_cleanup_writes_the_mouse_off_codes() {
     assert!(text.contains("\x1b[?1000l"), "{text:?}");
     assert!(text.contains("\x1b[?1006l"), "{text:?}");
 }
+
+#[test]
+fn a_row_with_no_folder_keeps_its_branch_in_the_focus_header() {
+    let mut m = sample();
+    {
+        let r = m.row_mut(3).unwrap();
+        r.meta.prunable = true;
+        let s = r.summary.as_mut().unwrap();
+        s.branch = None;
+        s.head = String::new();
+    }
+    open_focus(&mut m, 3, 200, 45);
+    let text = screen_text(&mut m, 200, 45);
+    let head = text.lines().next().unwrap();
+    assert!(head.contains("branch merge-tree-check"), "{head}");
+    assert!(!head.contains("detached"), "{head}");
+}
