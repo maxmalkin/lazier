@@ -401,8 +401,6 @@ impl Shared {
                 self.tmux(Op::TmuxSend, &pane, vec![tmux_send_args(&pane, &text)])
             }
             Request::Copy(text) => self.copy(&text),
-            Request::Refresh(id) => return self.mark(id, super::rows::Hint::Full),
-            Request::RefreshAll => return self.mark_all(super::rows::Hint::Full),
         };
         self.emit(SlopMsg::Done(result));
     }

@@ -87,7 +87,7 @@ fn the_conflict_text_comes_from_the_merge_result() {
     assert_eq!(view.sums[&id].merge, Merge::Conflict(vec!["start.txt".into()]));
     engine.send(Request::Conflict { id, path: "start.txt".into(), seq: 3 });
     assert!(view.pump(&rx, 20, |v| !v.conflicts.is_empty()));
-    let text = view.conflicts[0].1.clone().unwrap();
+    let text = view.conflicts[0].clone().unwrap();
     assert!(text.contains("<<<<<<<") && text.contains(">>>>>>>") && text.contains("mine"));
     assert_eq!(git_in(&feat, &["status", "--porcelain"]), "");
 }

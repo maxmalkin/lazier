@@ -1,7 +1,6 @@
 use std::path::Path;
-use std::sync::Arc;
 
-use super::engine::{Shared, Target};
+use super::engine::Shared;
 use super::exec::read_git;
 use super::rules::short;
 use super::types::*;
@@ -70,7 +69,7 @@ impl Shared {
         let Some(t) = self.target(id) else { return };
         let base = self.lock().base.id.clone();
         let text = read::merge_text(repo, &base, &t.summary.head, &path);
-        self.emit(SlopMsg::Conflict { id, seq, path, text });
+        self.emit(SlopMsg::Conflict { seq, text });
     }
 
     pub(super) fn brief(&self, id: RowId) {

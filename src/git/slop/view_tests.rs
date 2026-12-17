@@ -19,7 +19,7 @@ pub struct View {
     pub activity: Vec<RowId>,
     pub commits: Vec<CommitLine>,
     pub diffs: Vec<DiffReply>,
-    pub conflicts: Vec<(String, Option<String>)>,
+    pub conflicts: Vec<Option<String>>,
     pub briefs: Vec<BriefReply>,
     pub quiet_fails: Vec<Option<RowId>>,
 }
@@ -43,7 +43,7 @@ impl View {
             }
             SlopMsg::Commits { commits, .. } => self.commits = commits,
             SlopMsg::Diff(d) => self.diffs.push(*d),
-            SlopMsg::Conflict { path, text, .. } => self.conflicts.push((path, text)),
+            SlopMsg::Conflict { text, .. } => self.conflicts.push(text),
             SlopMsg::Brief(b) => self.briefs.push(*b),
             SlopMsg::Done(d) => self.dones.push(d),
         }

@@ -63,7 +63,6 @@ pub(super) struct Shared {
     pub out: Out,
     pub flag: Arc<AtomicBool>,
     pub root: PathBuf,
-    pub common: PathBuf,
     pub repo: gix::ThreadSafeRepository,
     pub state: Mutex<State>,
     pub cv: Condvar,
@@ -226,11 +225,6 @@ impl Shared {
         if queued {
             self.cv.notify_one();
         }
-    }
-
-    pub fn mark_all(&self, hint: Hint) {
-        self.lock().mark_all(hint);
-        self.cv.notify_all();
     }
 
     pub fn base_info(&self) -> BaseInfo {
@@ -481,8 +475,6 @@ impl Engine {
             .ok_or_else(|| anyhow::anyhow!("the base branch {name} does not exist"))?;
         let info = RepoInfo {
             root: root.clone(),
-            git_dir: common.clone(),
-            name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             base: BaseInfo { name: name.clone(), short: short(&id), id: id.clone() },
         };
         let alive = Arc::new(AtomicBool::new(true));
@@ -499,7 +491,6 @@ impl Engine {
             out: Out::new(tx, alive.clone()),
             flag: alive,
             root,
-            common: common.clone(),
             repo: main.into_sync(),
             state: Mutex::new(state),
             cv: Condvar::new(),
@@ -527,15 +518,7 @@ impl Engine {
     }
 
     pub fn send(&self, req: Request) {
-        match req {
-            Request::Refresh(id) => self.shared.mark(id, Hint::Full),
-            Request::RefreshAll => {
-                self.shared.mark_all(Hint::Full);
-                self.shared.push_lo(Job::Relist);
-                self.shared.push_lo(Job::Base);
-            }
-            other => self.shared.push_hi(Job::Req(other)),
-        }
+        self.shared.push_hi(Job::Req(req));
     }
 }
 

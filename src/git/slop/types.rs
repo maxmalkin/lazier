@@ -25,8 +25,6 @@ pub struct BaseInfo {
 #[derive(Clone, Debug)]
 pub struct RepoInfo {
     pub root: PathBuf,
-    pub git_dir: PathBuf,
-    pub name: String,
     pub base: BaseInfo,
 }
 
@@ -131,15 +129,13 @@ pub enum SlopMsg {
     Watch { id: Option<RowId>, ok: bool },
     Commits { id: RowId, commits: Vec<CommitLine> },
     Diff(Box<DiffReply>),
-    Conflict { id: RowId, seq: u64, path: String, text: Option<String> },
+    Conflict { seq: u64, text: Option<String> },
     Brief(Box<BriefReply>),
     Done(Done),
 }
 
 #[derive(Clone, Debug)]
 pub enum Request {
-    Refresh(RowId),
-    RefreshAll,
     Commits(RowId),
     Diff { id: RowId, path: String, seq: u64, split: bool },
     Conflict { id: RowId, path: String, seq: u64 },
