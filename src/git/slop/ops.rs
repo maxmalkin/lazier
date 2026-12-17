@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::engine::{Job, Shared, Target};
-use super::exec::{Ran, WRITE_LIMIT, done, read_ok, read_text, refused, run_plain, write_git};
+use super::exec::{
+    Ran, WRITE_LIMIT, done, read_ok, read_text, refused, refused_lines, run_plain, write_git,
+};
 use super::rules::*;
 use super::types::*;
 use crate::git::{copy_to_clipboard, read};
@@ -145,6 +147,7 @@ impl Shared {
         let idle = (touched > 0).then(|| unix_now().saturating_sub(touched));
         let onto = self.base_ref(repo);
         Facts {
+            base: base.clone(),
             busy,
             dirty: self.dirty_now(&t.path),
             idle_secs: idle,
@@ -321,7 +324,7 @@ impl Shared {
         let tip = self.base_tip(repo).unwrap_or_default();
         let facts = self.facts(repo, &t, busy, &tip);
         if let Some(no) = refuse_remove(&facts, force) {
-            return refused(Op::Remove, Some(id), no.text, no.can_force);
+            return refused_lines(Op::Remove, Some(id), no.lines, no.can_force);
         }
         let path = t.path.to_string_lossy().into_owned();
         let mut args = vec!["worktree", "remove"];

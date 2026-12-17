@@ -775,8 +775,8 @@ impl Model {
     fn show_done(&mut self, d: Done) {
         let output: Vec<String> = d.output.iter().map(|l| last_piece(l)).collect();
         if d.op == Op::Remove && d.can_force && d.id.is_some() {
-            let first = output.first().cloned().unwrap_or_default();
-            let text = format!("{first}\nRemove it anyway and drop the branch?");
+            let why: Vec<&str> = output.iter().map(String::as_str).collect();
+            let text = format!("{}\nRemove it anyway and drop the branch?", why.join(" · "));
             let then = Then::Remove(d.id.unwrap_or(0), true);
             self.overlay = Overlay::Confirm { text, then, armed: false };
             return;

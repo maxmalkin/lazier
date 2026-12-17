@@ -133,5 +133,9 @@ pub fn done(op: Op, id: Option<RowId>, ran: Ran) -> Done {
 }
 
 pub fn refused(op: Op, id: Option<RowId>, text: String, can_force: bool) -> Done {
-    Done { op, id, ok: false, refused: true, can_force, output: vec![text] }
+    refused_lines(op, id, vec![text], can_force)
+}
+
+pub fn refused_lines(op: Op, id: Option<RowId>, output: Vec<String>, can_force: bool) -> Done {
+    Done { op, id, ok: false, refused: true, can_force, output }
 }

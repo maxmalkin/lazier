@@ -849,6 +849,21 @@ fn a_failed_remove_asks_for_force_with_f() {
 }
 
 #[test]
+fn the_force_prompt_lists_every_reason() {
+    use crate::git::slop::{Done, Op, SlopMsg};
+    let mut m = sample();
+    let output = vec!["uncommitted changes".to_string(), "1 commit not on main".to_string()];
+    let done =
+        Done { op: Op::Remove, id: Some(3), ok: false, refused: true, can_force: true, output };
+    m.update(Msg::Slop(SlopMsg::Done(done)));
+    let Overlay::Confirm { text, .. } = &m.overlay else { panic!("no prompt") };
+    assert_eq!(
+        text,
+        "uncommitted changes · 1 commit not on main\nRemove it anyway and drop the branch?"
+    );
+}
+
+#[test]
 fn a_double_tap_of_y_never_forces_a_remove() {
     for gap in [0, 100, 300] {
         let mut m = sample();

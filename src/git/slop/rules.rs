@@ -8,6 +8,7 @@ const BUSY: &str =
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
+    pub base: String,
     pub busy: bool,
     pub dirty: bool,
     pub idle_secs: Option<u64>,
@@ -24,7 +25,7 @@ pub struct Facts {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
-    pub text: String,
+    pub lines: Vec<String>,
     pub can_force: bool,
 }
 
@@ -80,22 +81,26 @@ pub fn refuse_rebase(f: &Facts) -> Option<String> {
     shared_refusal(f)
 }
 
+fn unmerged_reason(f: &Facts) -> String {
+    match f.ahead {
+        0 => format!("the branch is not merged into {}", f.base),
+        1 => format!("1 commit not on {}", f.base),
+        n => format!("{n} commits not on {}", f.base),
+    }
+}
+
 pub fn refuse_remove(f: &Facts, force: bool) -> Option<Refusal> {
-    let hard = |text: &str| Some(Refusal { text: text.to_string(), can_force: false });
-    let soft = |text: &str| Some(Refusal { text: text.to_string(), can_force: true });
+    let hard = |text: &str| Some(Refusal { lines: vec![text.to_string()], can_force: false });
     if f.main {
         return hard("this is the main worktree");
     }
     if f.busy {
         return hard(BUSY);
     }
-    if f.dirty && !force {
-        return soft("the worktree has uncommitted changes");
-    }
-    if !f.merged && !force {
-        return soft("the branch is not merged into the base");
-    }
-    None
+    let mut lines = Vec::new();
+    lines.extend((f.dirty && !force).then(|| "uncommitted changes".to_string()));
+    lines.extend((!f.merged && !force).then(|| unmerged_reason(f)));
+    (!lines.is_empty()).then_some(Refusal { lines, can_force: true })
 }
 
 pub fn rebase_all_targets(rows: &[(RowId, Facts)]) -> Vec<RowId> {
@@ -304,7 +309,7 @@ mod tests {
         let f = Facts { main: true, merged: true, ..ready() };
         assert_eq!(
             refuse_remove(&f, true),
-            Some(Refusal { text: "this is the main worktree".into(), can_force: false })
+            Some(Refusal { lines: vec!["this is the main worktree".into()], can_force: false })
         );
     }
 
@@ -313,10 +318,20 @@ mod tests {
         let dirty = Facts { dirty: true, merged: true, ..ready() };
         assert!(refuse_remove(&dirty, false).unwrap().can_force);
         assert_eq!(refuse_remove(&dirty, true), None);
-        let open = Facts { merged: false, ..ready() };
-        assert!(refuse_remove(&open, false).unwrap().text.contains("not merged"));
+        let open = Facts { merged: false, ahead: 0, base: "main".into(), ..ready() };
+        assert!(refuse_remove(&open, false).unwrap().lines[0].contains("not merged"));
         assert_eq!(refuse_remove(&open, true), None);
         assert_eq!(refuse_remove(&Facts { merged: true, ..ready() }, false), None);
+    }
+
+    #[test]
+    fn remove_names_every_reason_until_forced() {
+        let f = Facts { dirty: true, ahead: 1, base: "main".into(), ..ready() };
+        let no = refuse_remove(&f, false).unwrap();
+        assert_eq!(no.lines, ["uncommitted changes", "1 commit not on main"]);
+        assert!(no.can_force);
+        let two = Facts { ahead: 3, ..f };
+        assert_eq!(refuse_remove(&two, false).unwrap().lines[1], "3 commits not on main");
     }
 
     #[test]

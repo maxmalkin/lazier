@@ -69,6 +69,19 @@ fn land_refuses_a_busy_agent_and_a_dirty_worktree() {
 }
 
 #[test]
+fn remove_names_the_dirty_files_and_the_unmerged_commits_together() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    commit_in(&feat, "a.txt", "a\n");
+    write_in(&feat, "wip.txt", "x\n");
+    let (engine, rx, mut view) = boot(&fix, "main");
+    let id = view.id_of(&feat);
+    let no = view.ask(&engine, &rx, Request::Remove { id, busy: false, force: false });
+    assert!(no.refused && no.can_force, "{no:?}");
+    assert_eq!(no.output, ["uncommitted changes", "1 commit not on main"]);
+}
+
+#[test]
 fn land_refuses_a_clash_with_the_base() {
     let fix = Fix::new();
     let feat = fix.tree("feat");
