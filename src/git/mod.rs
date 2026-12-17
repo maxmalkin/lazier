@@ -817,7 +817,7 @@ fn submodules(root: &PathBuf) -> Vec<SubmoduleEntry> {
 }
 
 /// Put text on the clipboard. Each system has its own program for it.
-fn copy_to_clipboard(text: &str) -> Result<(), String> {
+pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), String> {
     let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbcopy", &[])]
     } else if cfg!(windows) {

@@ -92,6 +92,19 @@ fn the_conflict_check_sees_clean_conflict_and_behind() {
 }
 
 #[test]
+fn the_conflict_text_holds_markers() {
+    let fix = Fix::new();
+    let clash = fix.tree("clash");
+    commit_in(&clash, "start.txt", "mine\n");
+    fix.commit("start.txt", "theirs\n");
+    let repo = fix.open();
+    let text = read::merge_text(&repo, &id(&fix, "main"), &id(&fix, "clash"), "start.txt").unwrap();
+    assert!(text.contains("<<<<<<<") && text.contains("=======") && text.contains(">>>>>>>"));
+    assert!(text.contains("mine") && text.contains("theirs"));
+    assert!(fix.git(&["count-objects", "-v"]).contains("count: "));
+}
+
+#[test]
 fn the_merge_check_writes_no_loose_object() {
     let fix = Fix::new();
     let clash = fix.tree("clash");
@@ -101,6 +114,19 @@ fn the_merge_check_writes_no_loose_object() {
     let repo = fix.open();
     read::merge_conflicts(&repo, &id(&fix, "main"), &id(&fix, "clash")).unwrap();
     assert_eq!(fix.git(&["count-objects"]), before);
+}
+
+#[test]
+fn commits_between_lists_the_branch_commits() {
+    let fix = Fix::new();
+    let tree = fix.tree("feat");
+    commit_in(&tree, "a.txt", "a\n");
+    commit_in(&tree, "b.txt", "b\n");
+    let list = read::commits_between(&fix.open(), &id(&fix, "feat"), &id(&fix, "main"));
+    let subjects: Vec<_> = list.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["edit b.txt", "edit a.txt"]);
+    assert_eq!(list[0].id.len(), 7);
+    assert!(list[0].time > 1_000_000_000);
 }
 
 #[test]

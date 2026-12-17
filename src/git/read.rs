@@ -342,6 +342,12 @@ pub struct TreeChange {
     pub removed: u32,
 }
 
+pub struct CommitFact {
+    pub id: String,
+    pub subject: String,
+    pub time: i64,
+}
+
 fn real(path: &std::path::Path) -> std::path::PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
@@ -427,6 +433,25 @@ pub fn merge_base(repo: &gix::Repository, a: &str, b: &str) -> Option<String> {
     Some(base.detach().to_string())
 }
 
+pub fn commits_between(repo: &gix::Repository, tip: &str, hidden: &str) -> Vec<CommitFact> {
+    let (Some(tip), Some(hidden)) = (oid(tip), oid(hidden)) else { return Vec::new() };
+    let Ok(walk) = repo.rev_walk([tip]).with_hidden([hidden]).all() else { return Vec::new() };
+    walk.filter_map(Result::ok)
+        .map(|info| {
+            let commit = info.object().ok();
+            CommitFact {
+                id: info.id.to_hex_with_len(7).to_string(),
+                subject: commit
+                    .as_ref()
+                    .and_then(|c| c.message().ok())
+                    .map(|m| m.summary().to_string())
+                    .unwrap_or_default(),
+                time: commit.and_then(|c| c.time().ok()).map_or(0, |t| t.seconds),
+            }
+        })
+        .collect()
+}
+
 fn change_kind(change: &gix::object::tree::diff::Change<'_, '_, '_>) -> char {
     use gix::object::tree::diff::Change;
     match change {
@@ -495,6 +520,15 @@ pub fn merge_conflicts(repo: &gix::Repository, base: &str, head: &str) -> Option
     let repo = memory_repo(repo);
     let outcome = run_merge(&repo, base, head)?;
     Some(unresolved_paths(&outcome))
+}
+
+pub fn merge_text(repo: &gix::Repository, base: &str, head: &str, path: &str) -> Option<String> {
+    let repo = memory_repo(repo);
+    let mut outcome = run_merge(&repo, base, head)?;
+    let tree = outcome.tree.write().ok()?;
+    let entry = repo.find_tree(tree).ok()?.lookup_entry_by_path(path).ok()??;
+    let blob = repo.find_blob(entry.object_id()).ok()?;
+    Some(String::from_utf8_lossy(&blob.data).into_owned())
 }
 
 pub fn default_base(repo: &gix::Repository) -> Option<String> {

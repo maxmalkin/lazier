@@ -429,7 +429,7 @@ impl Shared {
             Job::Row(id) => self.row_job(repo, id),
             Job::Relist => self.relist(repo),
             Job::Base => self.base_job(repo),
-            Job::Req(_) => {}
+            Job::Req(req) => self.request(repo, req),
         }
     }
 }
