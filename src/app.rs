@@ -1269,6 +1269,31 @@ impl App {
         self.selected_file().map(|f| vec![f.path.clone()]).unwrap_or_default()
     }
 
+    /// A new file has no old state, thus only a clean removes it. A tracked
+    /// file needs the restore.
+    fn discard_commands(&self, targets: &[String]) -> Vec<Vec<String>> {
+        let holds = |t: &str, new: bool| {
+            self.repo
+                .files
+                .iter()
+                .any(|f| (f.work == '?') == new && (t == "." || under(&f.path, t)))
+        };
+        let kinds: [(&[&str], bool); 2] = [
+            (&["restore", "--staged", "--worktree", "--"], false),
+            (&["clean", "-fd", "--"], true),
+        ];
+        let mut cmds = Vec::new();
+        for (head, new) in kinds {
+            let paths: Vec<String> = targets.iter().filter(|t| holds(t, new)).cloned().collect();
+            if !paths.is_empty() {
+                let mut cmd = svec(head);
+                cmd.extend(paths);
+                cmds.push(cmd);
+            }
+        }
+        cmds
+    }
+
     /// A name for what the next action works on, for a question to the user.
     fn action_label(&self) -> String {
         match self.marked.len() {
@@ -1453,16 +1478,14 @@ impl App {
                 } else {
                     (self.action_paths(), self.action_label())
                 };
-                let mut restore = svec(&["restore", "--staged", "--worktree", "--"]);
-                restore.extend(targets.iter().cloned());
-                let mut clean = svec(&["clean", "-fd", "--"]);
-                clean.extend(targets);
+                let cmds = self.discard_commands(&targets);
                 self.marked.clear();
+                if cmds.is_empty() {
+                    return;
+                }
                 self.mode = Mode::Confirm {
                     prompt: format!("discard all changes in {label}? this cannot be undone."),
-                    // A new file has no old state, thus only a clean removes
-                    // it. A tracked file needs the restore.
-                    action: ConfirmAction::RunAll(vec![restore, clean]),
+                    action: ConfirmAction::RunAll(cmds),
                 };
             }
             Action::DeleteFile => {
@@ -2903,6 +2926,53 @@ mod tests {
         app.repo.commits = demo().repo.commits;
         app.apply(Action::SplitCommit);
         assert!(matches!(app.mode, Mode::Confirm { .. }), "without a search the key works");
+    }
+
+    #[test]
+    fn discard_sends_each_target_to_the_command_for_its_kind() {
+        let app = demo();
+        let cmds = |targets: &[&str]| {
+            app.discard_commands(&targets.iter().map(|t| t.to_string()).collect::<Vec<_>>())
+        };
+        let restore = svec(&["restore", "--staged", "--worktree", "--"]);
+        let clean = svec(&["clean", "-fd", "--"]);
+        let with = |head: &[String], paths: &[&str]| [head, &svec(paths)].concat();
+        assert_eq!(
+            cmds(&["src/main.rs", "notes.txt"]),
+            [with(&restore, &["src/main.rs"]), with(&clean, &["notes.txt"])]
+        );
+        assert_eq!(cmds(&["notes.txt"]), [with(&clean, &["notes.txt"])]);
+        assert_eq!(cmds(&["src"]), [with(&restore, &["src"])]);
+        assert_eq!(
+            cmds(&["."]),
+            [with(&restore, &["."]), with(&clean, &["."])],
+            "the root covers every file"
+        );
+        assert!(cmds(&["gone.txt"]).is_empty());
+        let mut only_new = demo();
+        only_new.repo.files.retain(|f| f.work == '?');
+        assert_eq!(only_new.discard_commands(&svec(&["."])), [with(&clean, &["."])]);
+        let mut only_old = demo();
+        only_old.repo.files.retain(|f| f.work != '?');
+        assert_eq!(only_old.discard_commands(&svec(&["."])), [with(&restore, &["."])]);
+    }
+
+    #[test]
+    fn discard_of_marked_files_asks_once_with_both_commands() {
+        let mut app = demo();
+        app.focus = 1;
+        app.marked = ["src/main.rs".to_string(), "notes.txt".to_string()].into();
+        app.apply(Action::DiscardChanges);
+        match &app.mode {
+            Mode::Confirm { action: ConfirmAction::RunAll(cmds), .. } => {
+                assert_eq!(cmds.len(), 2);
+                assert_eq!(cmds[0][0], "restore");
+                assert_eq!(cmds[0].last().unwrap(), "src/main.rs");
+                assert_eq!(cmds[1][0], "clean");
+                assert_eq!(cmds[1].last().unwrap(), "notes.txt");
+            }
+            _ => panic!("expected the confirm window"),
+        }
     }
 
     #[test]
