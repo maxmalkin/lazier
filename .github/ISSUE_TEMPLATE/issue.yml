@@ -1,0 +1,16 @@
+name: Issue
+description: A bug or an idea
+body:
+  - type: textarea
+    attributes:
+      label: What happened, or what do you want?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to see it
+      placeholder: "1. run lazier in ...\n2. press ..."
+  - type: input
+    attributes:
+      label: Version and system
+      placeholder: lazier 0.9.7, macOS 15, Ghostty
