@@ -2,10 +2,10 @@
 //! this file.
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 
 use super::{CommitEntry, FileEntry, LogReq, Resp};
-use crate::event::Msg;
+use crate::event::{Msg, Out};
 
 /// Look at the given paths only, and say what was looked at. A walk of a
 /// large work tree costs a lot, thus naming the paths saves nearly all of
@@ -198,7 +198,7 @@ pub fn log_thread(
     shared: Arc<gix::ThreadSafeRepository>,
     root: std::path::PathBuf,
     rx: Receiver<LogReq>,
-    ev: Sender<Msg>,
+    ev: Out,
 ) {
     let mut repo = shared.to_thread_local();
     // The cache keeps decoded delta bases. Without it, the walk decodes the

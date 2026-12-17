@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{Resp, read};
+use super::{Resp, read, spawn};
+use crate::event::Msg;
 
 /// A repository in a temporary directory. It goes away when the test ends,
 /// and also when the test panics.
@@ -267,4 +268,28 @@ fn no_stash_gives_an_empty_list() {
     let repo = Repo::new();
     let Some(Resp::Stashes(list)) = read::stashes(&repo.open()) else { panic!("no stashes") };
     assert!(list.is_empty());
+}
+
+fn dirty_arrives(rx: &std::sync::mpsc::Receiver<Msg>, wait: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + wait;
+    while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+        if let Ok(Msg::Dirty(_)) = rx.recv_timeout(left) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn a_closed_worktree_sends_nothing() {
+    let repo = Repo::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let git = spawn(tx, &repo.dir).expect("start the workers");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    repo.write("one.txt", "1\n");
+    assert!(dirty_arrives(&rx, std::time::Duration::from_secs(10)), "the watcher must work");
+    drop(git);
+    while rx.try_recv().is_ok() {}
+    repo.write("two.txt", "2\n");
+    assert!(!dirty_arrives(&rx, std::time::Duration::from_secs(2)));
 }

@@ -10,13 +10,13 @@ mod tests;
 pub mod watch;
 
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
-use crate::event::Msg;
+use crate::event::{Msg, Out};
 
 /// One row for each path. `index` is the state against HEAD. `work` is the
 /// state against the index. A space means no change on that side. This is
@@ -264,6 +264,13 @@ pub struct Git {
     log_tx: Sender<LogReq>,
     pub root: PathBuf,
     pub git_dir: PathBuf,
+    alive: Arc<AtomicBool>,
+}
+
+impl Drop for Git {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+    }
 }
 
 /// Add one line to a file of ignore rules. The file gets a newline first
@@ -308,11 +315,12 @@ impl Git {
     }
 }
 
-/// Find the repository at the current directory. Start two read workers.
+/// Find the repository at `start`. Start two read workers and the watchers.
 /// One worker owns the log walker, which must stay alive between requests.
-/// The other worker does all other reads and all writes.
-pub fn spawn(event_tx: Sender<Msg>) -> anyhow::Result<Git> {
-    let shared = Arc::new(gix::ThreadSafeRepository::discover(".")?);
+/// The other worker does all other reads and all writes. When the returned
+/// handle goes away, the read results and the watchers stop sending.
+pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
+    let shared = Arc::new(gix::ThreadSafeRepository::discover(start)?);
     let root: PathBuf = shared.work_dir().map(Into::into).unwrap_or_else(|| shared.path().into());
     // Discovery can give a relative path such as ".". A full path is needed
     // to name the parent directory and to compare worktrees.
@@ -324,9 +332,13 @@ pub fn spawn(event_tx: Sender<Msg>) -> anyhow::Result<Git> {
     let (tx, rx) = channel::<Req>();
     let (log_tx, log_rx) = channel::<LogReq>();
 
-    let (repo, ev, log_root) = (shared.clone(), event_tx.clone(), root.clone());
+    let alive = Arc::new(AtomicBool::new(true));
+    let out = Out::new(event_tx.clone(), alive.clone());
+    let (repo, ev, log_root) = (shared.clone(), out.clone(), root.clone());
     std::thread::spawn(move || read::log_thread(repo, log_root, log_rx, ev));
-    spawn_auto_fetch(root.clone(), event_tx.clone());
+    spawn_auto_fetch(root.clone(), out.clone());
+    watch::spawn(git_dir.clone(), out.clone());
+    watch::spawn_worktree(root.clone(), out.clone());
 
     let worker_root = root.clone();
     let scanning = Arc::new(AtomicBool::new(false));
@@ -340,7 +352,7 @@ pub fn spawn(event_tx: Sender<Msg>) -> anyhow::Result<Git> {
                 // sees the same work tree.
                 Req::Status => {
                     if !scanning.swap(true, Ordering::AcqRel) {
-                        let (sh, ev, flag) = (shared.clone(), event_tx.clone(), scanning.clone());
+                        let (sh, ev, flag) = (shared.clone(), out.clone(), scanning.clone());
                         std::thread::spawn(move || {
                             let repo = sh.to_thread_local();
                             let resp = read::status(&repo);
@@ -479,15 +491,17 @@ pub fn spawn(event_tx: Sender<Msg>) -> anyhow::Result<Git> {
                 | Req::LogFilter(_)
                 | Req::LogFirstParent(_) => None,
             };
-            if let Some(resp) = resp
-                && event_tx.send(Msg::Git(resp)).is_err()
-            {
-                break;
+            if let Some(resp) = resp {
+                let msg = Msg::Git(resp);
+                let _ = match msg {
+                    Msg::Git(Resp::WriteDone { .. }) => event_tx.send(msg),
+                    _ => out.send(msg),
+                };
             }
         }
     });
 
-    Ok(Git { tx, log_tx, root, git_dir })
+    Ok(Git { tx, log_tx, root, git_dir, alive })
 }
 
 /// How long to wait between one quiet fetch and the next. LAZIER_FETCH_SECS
@@ -503,7 +517,7 @@ fn fetch_every() -> Option<std::time::Duration> {
 /// Fetch from the remote now and then, thus the count of commits you are
 /// behind stays true. It writes nothing to the screen and it never opens a
 /// window, because you did not ask for it.
-fn spawn_auto_fetch(root: PathBuf, ev: Sender<Msg>) {
+fn spawn_auto_fetch(root: PathBuf, ev: Out) {
     let Some(every) = fetch_every() else { return };
     std::thread::spawn(move || {
         // A repository with no remote has nothing to fetch.
@@ -519,6 +533,9 @@ fn spawn_auto_fetch(root: PathBuf, ev: Sender<Msg>) {
         }
         loop {
             std::thread::sleep(every);
+            if !ev.live() {
+                return;
+            }
             let start = std::time::Instant::now();
             let out = Command::new("git")
                 .arg("-C")

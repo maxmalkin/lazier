@@ -7,6 +7,7 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -311,15 +312,13 @@ impl App {
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         event::spawn_input(tx.clone(), self.pause.clone());
-        let git = git::spawn(tx.clone())?;
+        let git = git::spawn(tx.clone(), Path::new("."))?;
         if let Ok(text) = std::fs::read_to_string(git.git_dir.join(SHELL_HISTORY)) {
             // ponytail: the file only grows, it keeps a line per command.
             let lines: Vec<&str> = text.lines().collect();
             let keep = lines.len().saturating_sub(SHELL_HISTORY_KEEP);
             self.shell_history = lines[keep..].iter().map(|l| l.to_string()).collect();
         }
-        git::watch::spawn(git.git_dir.clone(), tx.clone());
-        git::watch::spawn_worktree(git.root.clone(), tx.clone());
         self.git = Some(git);
         self.tx = Some(tx);
         self.refresh_all();
@@ -1049,8 +1048,9 @@ impl App {
         self.write(args);
     }
 
-    /// Move the program to another worktree. The old workers stop when
-    /// their sender goes away. New workers start at the new directory.
+    /// Move the program to another worktree. The old workers send nothing
+    /// more once the old handle is gone. New workers and watchers start at
+    /// the new directory.
     fn open_worktree(&mut self, path: String) {
         if let Err(e) = std::env::set_current_dir(&path) {
             self.message = e.to_string();
@@ -1058,9 +1058,8 @@ impl App {
             return;
         }
         let Some(tx) = self.tx.clone() else { return };
-        match git::spawn(tx.clone()) {
+        match git::spawn(tx, Path::new(".")) {
             Ok(git) => {
-                git::watch::spawn(git.git_dir.clone(), tx);
                 self.git = Some(git);
                 self.repo = RepoState::default();
                 self.selected = [0; 6];

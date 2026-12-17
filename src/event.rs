@@ -3,7 +3,7 @@
 //! clones of the same sender.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{SendError, Sender};
 use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event, KeyEvent, MouseEvent};
@@ -19,6 +19,26 @@ pub enum Msg {
     /// The work tree changed. Some means only these paths changed. None
     /// means the change is not known, thus every file needs a look.
     Dirty(Option<Vec<String>>),
+}
+
+#[derive(Clone)]
+pub struct Out {
+    tx: Sender<Msg>,
+    alive: Arc<AtomicBool>,
+}
+
+impl Out {
+    pub fn new(tx: Sender<Msg>, alive: Arc<AtomicBool>) -> Out {
+        Out { tx, alive }
+    }
+
+    pub fn live(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
+    pub fn send(&self, msg: Msg) -> Result<(), SendError<Msg>> {
+        if self.live() { self.tx.send(msg) } else { Err(SendError(msg)) }
+    }
 }
 
 /// Start the input thread. When `pause` is set, the thread does not read

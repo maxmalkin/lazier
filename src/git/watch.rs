@@ -4,19 +4,18 @@
 // many file handles on a large repository. The worktree state refreshes
 // after each command and on the r key.
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use notify::{RecursiveMode, Watcher};
 
-use crate::event::Msg;
+use crate::event::{Msg, Out};
 
 fn interesting(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     name == "HEAD" || name == "index" || path.components().any(|c| c.as_os_str() == "refs")
 }
 
-pub fn spawn(git_dir: PathBuf, tx: Sender<Msg>) {
+pub fn spawn(git_dir: PathBuf, tx: Out) {
     std::thread::spawn(move || {
         let (wtx, wrx) = std::sync::mpsc::channel();
         let Ok(mut watcher) =
@@ -53,7 +52,7 @@ const MAX_PATHS: usize = 300;
 ///
 /// The watch may fail, and events may be lost when many files change at
 /// once. Both cases send `None`, which asks for a full scan.
-pub fn spawn_worktree(root: PathBuf, tx: Sender<Msg>) {
+pub fn spawn_worktree(root: PathBuf, tx: Out) {
     std::thread::spawn(move || {
         let (wtx, wrx) = std::sync::mpsc::channel::<Option<PathBuf>>();
         let Ok(mut watcher) =
