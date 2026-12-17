@@ -25,4 +25,4 @@ expression: t.backend()
 "│                              ││-    alive: Arc<AtomicBool>,                  │"
 "│                              ││+    lane: Option<usize>,                     │"
 "└────────────────────────1 of 5┘└──────────────────────────────────────────────┘"
-"Focus: <enter> | Land screen: L | Agents: a | Land: l | Rebase: r | New: n …    "
+"Keys: ? | Focus: <enter> | Land screen: L | Agents: a | Land: l | Rebase: r …   "

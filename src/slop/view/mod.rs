@@ -20,7 +20,7 @@ use common::{bold, dim, fg};
 
 pub fn render(frame: &mut Frame, m: &Model, marks: &Marks) {
     let c = layout::chrome(m);
-    frame.render_widget(Paragraph::new(header(m)), c.header);
+    frame.render_widget(Paragraph::new(header(m, c.header.width as usize)), c.header);
     match m.screen {
         Screen::Board => board::render(frame, m, marks),
         Screen::Focus(_) => focus::render(frame, m, marks, c.banner),
@@ -48,11 +48,13 @@ pub fn home_path(path: &std::path::Path) -> String {
     }
 }
 
-fn header(m: &Model) -> Line<'static> {
+fn header(m: &Model, width: usize) -> Line<'static> {
     let sep = || Span::raw("  ");
     let mut spans = vec![title_span(), Span::raw(" ")];
     match m.screen {
-        Screen::Board => spans.extend(board_header(m)),
+        Screen::Board => {
+            spans.extend(board_header(m, width.saturating_sub(common::width_of(&spans))))
+        }
         Screen::Focus(id) => spans.extend(focus::header(m, id)),
         Screen::Land => {
             spans.push(Span::raw("› land"));
@@ -68,20 +70,19 @@ fn header(m: &Model) -> Line<'static> {
             spans.push(dim("how each worktree's agent tells lazier what it does"));
         }
     }
-    Line::from(spans)
+    Line::from(common::clip(spans, width))
 }
 
 pub fn base_text(m: &Model) -> String {
     format!("{}@{}", m.base.name, m.base.short)
 }
 
-fn board_header(m: &Model) -> Vec<Span<'static>> {
+fn board_header(m: &Model, room: usize) -> Vec<Span<'static>> {
     let sep = || Span::raw("  ");
     let need = data::need_count(m);
     let clashes = data::clash_lines(m).len();
     let clash_color = if clashes > 0 { Color::Red } else { Color::DarkGray };
-    let mut v = vec![Span::raw(home_path(&m.root)), sep()];
-    v.extend([dim("base "), fg(base_text(m), Color::Magenta), sep()]);
+    let mut v = vec![dim("base "), fg(base_text(m), Color::Magenta), sep()];
     v.push(Span::raw(format!("{} agents", data::agents_count(m))));
     v.push(sep());
     v.push(bold(
@@ -94,7 +95,26 @@ fn board_header(m: &Model) -> Vec<Span<'static>> {
         v.push(sep());
         v.push(fg("no watch", Color::Red));
     }
-    v
+    let left = room.saturating_sub(common::width_of(&v) + 2);
+    if left < 4 {
+        return v;
+    }
+    let mut out = vec![Span::raw(cut_middle(&home_path(&m.root), left)), sep()];
+    out.extend(v);
+    out
+}
+
+pub fn cut_middle(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return text.to_string();
+    }
+    let keep = max.saturating_sub(1);
+    let head = keep / 3;
+    let tail = keep - head;
+    let first: String = chars[..head].iter().collect();
+    let last: String = chars[chars.len() - tail..].iter().collect();
+    format!("{first}…{last}")
 }
 
 fn hints(m: &Model) -> Vec<(&'static str, &'static str)> {
@@ -117,6 +137,22 @@ fn board_hints(tmux: bool) -> Vec<(&'static str, &'static str)> {
     v
 }
 
+pub fn help_first(
+    mut items: Vec<(&'static str, &'static str)>,
+    width: usize,
+) -> Vec<(&'static str, &'static str)> {
+    let need: usize = items.iter().map(|(k, d)| d.len() + k.len() + 2).sum::<usize>()
+        + 3 * items.len().saturating_sub(1);
+    if need + 2 <= width {
+        return items;
+    }
+    if let Some(at) = items.iter().position(|(k, _)| *k == "?") {
+        let help = items.remove(at);
+        items.insert(0, help);
+    }
+    items
+}
+
 fn bar(m: &Model, width: usize) -> Line<'static> {
     match &m.overlay {
         Overlay::Input { prompt, buf } => Line::from(vec![
@@ -135,7 +171,7 @@ fn bar(m: &Model, width: usize) -> Line<'static> {
                 text.clone(),
                 Style::new().fg(if *ok { Color::Green } else { Color::Red }),
             ),
-            None => ui::hint_items(&hints(m), width),
+            None => ui::hint_items(&help_first(hints(m), width), width),
         },
     }
 }

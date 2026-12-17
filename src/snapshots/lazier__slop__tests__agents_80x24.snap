@@ -25,4 +25,4 @@ expression: t.backend()
 "│  SubagentStop        no state: counts a subagent run                         │"
 "│  SessionEnd          exited                                                  │"
 "└──────────────────────────────────────────────────────────────────────────────┘"
-"Move: j/k | Switch list: <tab> | Install hooks: i | Copy Claude JSON: y …       "
+"Keys: ? | Move: j/k | Switch list: <tab> | Install hooks: i …                   "

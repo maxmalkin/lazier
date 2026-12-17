@@ -1043,3 +1043,56 @@ fn a_row_with_no_folder_says_so_on_the_board_and_in_focus() {
     let small = screen_text(&mut m, 80, 24);
     assert!(small.contains("folder missing"));
 }
+
+fn last_line(m: &mut Model, w: u16, h: u16) -> String {
+    let text = screen_text(m, w, h);
+    text.lines().last().unwrap().to_string()
+}
+
+#[test]
+fn the_keys_hint_stays_on_the_bar_at_80x24_on_every_screen() {
+    for screen in ['b', 'f', 'l', 'a'] {
+        let mut m = sample();
+        match screen {
+            'f' => open_focus(&mut m, 2, 80, 24),
+            'l' => open_land(&mut m, 80, 24),
+            'a' => open_agents(&mut m, 80, 24),
+            _ => {}
+        }
+        let bar = last_line(&mut m, 80, 24);
+        assert!(bar.contains("Keys: ?"), "{screen} {bar}");
+    }
+}
+
+#[test]
+fn a_wide_bar_keeps_the_order_and_a_narrow_one_puts_the_keys_hint_first() {
+    let mut m = sample();
+    let wide = last_line(&mut m, 160, 45);
+    assert!(wide.contains("\"Focus: <enter>"), "{wide}");
+    let narrow = last_line(&mut m, 80, 24);
+    assert!(narrow.contains("\"Keys: ? | Focus"), "{narrow}");
+}
+
+#[test]
+fn a_long_path_keeps_the_counts_in_the_header() {
+    let mut m = sample();
+    m.root = std::path::PathBuf::from(
+        "/very/long/path/to/some/project/with/deep/folders/inside/it/lazier-repo",
+    );
+    for (w, h) in [(100, 30), (80, 24)] {
+        let text = screen_text(&mut m, w, h);
+        let head = text.lines().next().unwrap();
+        assert!(head.contains("need you"), "{head}");
+        assert!(head.contains("clashes"), "{head}");
+        assert!(head.contains("…"), "{head}");
+    }
+}
+
+#[test]
+fn cut_middle_keeps_the_end_of_a_path() {
+    use super::view::cut_middle;
+    assert_eq!(cut_middle("/a/b/c/lazier", 20), "/a/b/c/lazier");
+    let cut = cut_middle("/home/max/work/lazier-repo", 12);
+    assert_eq!(cut, "/ho…ier-repo");
+    assert_eq!(cut.chars().count(), 12);
+}

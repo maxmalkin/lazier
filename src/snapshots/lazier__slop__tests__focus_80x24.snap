@@ -2,7 +2,7 @@
 source: src/slop/tests.rs
 expression: t.backend()
 ---
-" lazier · slop  › slop-board  /work/slop-board  branch slop-board · base main@54"
+" lazier · slop  › slop-board  /work/slop-board  branch slop-board · base main@5…"
 "● WAITING 2m  claude session 4f1c needs approval: Bash(cargo … Copy the brief: b"
 "┌[4]─Files vs main─────────────────────────────────────────────────────────────┃"
 "│C S W path                                                                    ┃"
@@ -25,4 +25,4 @@ expression: t.backend()
 "│                                                                              │"
 "│                                                                              │"
 "└──────────────────────────────────────────────────────────────────────────────┘"
-"Back: <esc> | File: j/k | Full lazier here: <enter> | Land: l | Rebase: r …     "
+"Keys: ? | Back: <esc> | File: j/k | Full lazier here: <enter> | Land: l …       "

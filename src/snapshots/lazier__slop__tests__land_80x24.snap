@@ -25,4 +25,4 @@ expression: t.backend()
 "│                                                                              │"
 "│                                                                              │"
 "└──────────────────────────────────────────────────────────────────────────────┘"
-"Land: l | Rebase: r | Rebase all: R | Move: J/K | Pick: j/k | Copy brief: y …   "
+"Keys: ? | Land: l | Rebase: r | Rebase all: R | Move: J/K | Pick: j/k …         "
