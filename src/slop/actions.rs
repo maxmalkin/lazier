@@ -2,6 +2,20 @@ use super::model::{HookState, HookStatus, Model, Out, Overlay, Row, Screen, Then
 use crate::git::slop::{Request, RowId, valid_name};
 use crate::install::Outcome;
 
+pub(super) fn installed_text(
+    agent: &str,
+    added: usize,
+    updated: usize,
+    path: &std::path::Path,
+) -> String {
+    let path = path.display();
+    match (added, updated) {
+        (n, 0) => format!("{agent}: added {n} hooks to {path}"),
+        (0, n) => format!("{agent}: updated {n} hooks in {path}"),
+        (a, u) => format!("{agent}: added {a} and updated {u} hooks in {path}"),
+    }
+}
+
 impl Model {
     pub fn confirm_land(&mut self, id: RowId) {
         let Some(r) = self.row(id) else { return };
@@ -151,10 +165,10 @@ impl Model {
         };
         let command = (self.env.command)(h.agent);
         match crate::install::install(h.agent, &path, &command) {
-            Ok(Outcome::Added { events, .. }) => self.say(
-                true,
-                format!("{}: added {} hooks to {}", h.agent, events.len(), path.display()),
-            ),
+            Ok(Outcome::Added { events, updated }) => {
+                let text = installed_text(h.agent, events.len(), updated.len(), &path);
+                self.say(true, text)
+            }
             Ok(Outcome::Already { .. }) => {
                 self.say(true, format!("{}: the hooks are in place", h.agent))
             }

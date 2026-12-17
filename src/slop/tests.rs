@@ -606,6 +606,17 @@ fn agents_80x24() {
 }
 
 #[test]
+fn the_install_message_counts_added_and_updated_hooks() {
+    let path = std::path::Path::new("/h/x.json");
+    assert_eq!(super::actions::installed_text("a", 7, 0, path), "a: added 7 hooks to /h/x.json");
+    assert_eq!(super::actions::installed_text("a", 0, 7, path), "a: updated 7 hooks in /h/x.json");
+    assert_eq!(
+        super::actions::installed_text("a", 3, 4, path),
+        "a: added 3 and updated 4 hooks in /h/x.json"
+    );
+}
+
+#[test]
 fn i_installs_the_hooks_of_the_picked_agent() {
     let mut m = with_hooks("install");
     open_agents(&mut m, 160, 45);
