@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Added { events: Vec<&'static str>, notes: Vec<String> },
-    Already { notes: Vec<String> },
+    Added { events: Vec<&'static str>, updated: Vec<String> },
+    Already {},
 }
 
 struct Edit {
@@ -19,7 +19,7 @@ struct Edit {
 struct Plan {
     edits: Vec<Edit>,
     added: Vec<&'static str>,
-    notes: Vec<String>,
+    updated: Vec<(&'static str, String)>,
 }
 
 type Piece = (Option<String>, Json);
@@ -117,13 +117,23 @@ pub fn claude_hooks_json() -> String {
     hooks_json("claude", &hook_command("claude"))
 }
 
-fn is_ours(cmd: &str, agent: &str) -> bool {
-    let tail = format!(" hook {agent}");
-    let Some(head) = cmd.trim().strip_suffix(&tail) else {
+fn program_of(cmd: &str, agent: &str) -> Option<String> {
+    let head = cmd.trim().strip_suffix(&format!(" hook {agent}"))?;
+    Some(unquote_path(head))
+}
+
+fn is_ours(cmd: &str, agent: &str, command: &str) -> bool {
+    let Some(program) = program_of(cmd, agent) else {
         return false;
     };
-    let exe = unquote_path(head);
-    Path::new(&exe).file_stem().is_some_and(|s| s == "lazier")
+    let named = Path::new(&program).file_stem().is_some_and(|s| s == "lazier");
+    named || program_of(command, agent).is_some_and(|p| p == program)
+}
+
+struct Found {
+    program: String,
+    start: usize,
+    end: usize,
 }
 
 fn array_items<'a>(node: &'a Node, what: &str) -> Result<&'a [Node], String> {
@@ -133,8 +143,13 @@ fn array_items<'a>(node: &'a Node, what: &str) -> Result<&'a [Node], String> {
     }
 }
 
-fn found_command(event: &str, node: &Node, agent: &str) -> Result<Option<String>, String> {
-    let mut found = None;
+fn found_commands(
+    event: &str,
+    node: &Node,
+    agent: &str,
+    command: &str,
+) -> Result<Vec<Found>, String> {
+    let mut found = Vec::new();
     for entry in array_items(node, &format!("\"{event}\""))? {
         if !matches!(entry.kind, Kind::Obj(_)) {
             return Err(format!("an entry of \"{event}\" is not an object"));
@@ -143,9 +158,12 @@ fn found_command(event: &str, node: &Node, agent: &str) -> Result<Option<String>
             continue;
         };
         for hook in array_items(hooks, &format!("\"hooks\" in an entry of \"{event}\""))? {
-            let cmd = hook.member("command").and_then(Node::as_str);
-            if let Some(cmd) = cmd.filter(|c| is_ours(c, agent)) {
-                found = found.or(Some(cmd.to_string()));
+            let Some(node) = hook.member("command") else {
+                continue;
+            };
+            let program = node.as_str().filter(|c| is_ours(c, agent, command));
+            if let Some(program) = program.and_then(|c| program_of(c, agent)) {
+                found.push(Found { program, start: node.start, end: node.end });
             }
         }
     }
@@ -209,7 +227,9 @@ fn plan_events(text: &str, hooks: &Node, agent: &str, command: &str) -> Result<P
         return Err("\"hooks\" is not an object".to_string());
     };
     let entry = entry_json(command);
-    let mut plan = Plan { edits: Vec::new(), added: Vec::new(), notes: Vec::new() };
+    let mine = program_of(command, agent).unwrap_or_default();
+    let new_command = Json::Str(command.to_string()).to_string();
+    let mut plan = Plan { edits: Vec::new(), added: Vec::new(), updated: Vec::new() };
     let mut new_members: Vec<Piece> = Vec::new();
     for &event in hook_events(agent) {
         let Some(node) = hooks.member(event) else {
@@ -217,16 +237,15 @@ fn plan_events(text: &str, hooks: &Node, agent: &str, command: &str) -> Result<P
             plan.added.push(event);
             continue;
         };
-        match found_command(event, node, agent)? {
-            Some(cmd) if cmd != command => {
-                plan.notes.push(format!("{event} already runs {cmd}, left as is"))
-            }
-            Some(_) => {}
-            None => {
-                let items = last_member(node);
-                plan.edits.push(insert(text, node, items, &[(None, entry.clone())]));
-                plan.added.push(event);
-            }
+        let found = found_commands(event, node, agent, command)?;
+        if found.is_empty() {
+            let items = last_member(node);
+            plan.edits.push(insert(text, node, items, &[(None, entry.clone())]));
+            plan.added.push(event);
+        }
+        for old in found.iter().filter(|f| f.program != mine) {
+            plan.edits.push(Edit { start: old.start, end: old.end, text: new_command.clone() });
+            plan.updated.push((event, format!("{event}: updated {} -> {mine}", old.program)));
         }
     }
     if !new_members.is_empty() {
@@ -260,7 +279,7 @@ fn plan(text: &str, agent: &str, command: &str) -> Result<Plan, String> {
             let hooks = Json::Obj(events_json(agent, command));
             let piece = (Some("hooks".to_string()), hooks);
             let edit = insert(text, &root, last_member(&root), &[piece]);
-            Ok(Plan { edits: vec![edit], added: hook_events(agent).to_vec(), notes: Vec::new() })
+            Ok(Plan { edits: vec![edit], added: hook_events(agent).to_vec(), updated: Vec::new() })
         }
     }
 }
@@ -364,30 +383,35 @@ pub fn missing_events(
     if blank(&old) {
         return Ok(hook_events(agent).to_vec());
     }
-    Ok(plan(old.as_deref().unwrap_or(""), agent, command)?.added)
+    let plan = plan(old.as_deref().unwrap_or(""), agent, command)?;
+    let todo =
+        |e: &&'static str| plan.added.contains(e) || plan.updated.iter().any(|(u, _)| u == e);
+    Ok(hook_events(agent).iter().copied().filter(todo).collect())
 }
 
 pub fn install(agent: &str, path: &Path, command: &str) -> Result<Outcome, String> {
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let old = read_existing(&path)?;
-    let (text, events, notes) = if blank(&old) {
+    let (text, events, updated) = if blank(&old) {
         (hooks_json(agent, command), hook_events(agent).to_vec(), Vec::new())
     } else {
         let old_text = old.as_deref().unwrap_or("");
-        let Plan { edits, added, notes } = plan(old_text, agent, command)?;
+        let Plan { edits, added, updated } = plan(old_text, agent, command)?;
         if edits.is_empty() {
-            return Ok(Outcome::Already { notes });
+            return Ok(Outcome::Already {});
         }
-        (apply(old_text, edits), added, notes)
+        let lines = updated.into_iter().map(|(_, line)| line).collect();
+        (apply(old_text, edits), added, lines)
     };
     Json::parse(&text).map_err(|e| format!("internal error, nothing written: {e}"))?;
     write_safely(&path, &text)?;
-    Ok(Outcome::Added { events, notes })
+    Ok(Outcome::Added { events, updated })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::AGENTS;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -411,7 +435,7 @@ mod tests {
     fn events_of(outcome: &Outcome) -> Vec<&'static str> {
         match outcome {
             Outcome::Added { events, .. } => events.clone(),
-            Outcome::Already { .. } => Vec::new(),
+            Outcome::Already {} => Vec::new(),
         }
     }
 
@@ -452,7 +476,7 @@ mod tests {
         install("claude", &path, CMD).unwrap();
         let after_first = fs::read(&path).unwrap();
         let out = install("claude", &path, CMD).unwrap();
-        assert_eq!(out, Outcome::Already { notes: vec![] });
+        assert_eq!(out, Outcome::Already {});
         assert_eq!(fs::read(&path).unwrap(), after_first);
     }
 
@@ -506,7 +530,7 @@ mod tests {
         assert_eq!(commands_in(&new, "Stop"), vec!["other stop", CMD]);
         check_all_events("claude", &new, CMD);
         let again = install("claude", &path, CMD).unwrap();
-        assert_eq!(again, Outcome::Already { notes: vec![] });
+        assert_eq!(again, Outcome::Already {});
     }
 
     #[test]
@@ -540,11 +564,7 @@ mod tests {
             install("claude", &path, CMD).unwrap();
             let new = fs::read_to_string(&path).unwrap();
             check_all_events("claude", &new, CMD);
-            assert_eq!(
-                install("claude", &path, CMD).unwrap(),
-                Outcome::Already { notes: vec![] },
-                "{old:?}"
-            );
+            assert_eq!(install("claude", &path, CMD).unwrap(), Outcome::Already {}, "{old:?}");
         }
     }
 
@@ -574,17 +594,88 @@ mod tests {
         }
     }
 
+    fn count_hooks(text: &str, agent: &str) -> usize {
+        text.matches(&format!(" hook {agent}\"")).count()
+    }
+
     #[test]
-    fn counts_a_lazier_hook_at_another_path_as_installed() {
-        let old = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/old/lazier hook claude"}]}]}}"#;
-        let path = file_with("otherpath", old);
+    fn a_renamed_binary_installs_once() {
+        let command = "'/opt/bin/lz' hook claude";
+        let path = file_with("renamed", "{}");
+        install("claude", &path, command).unwrap();
+        assert_eq!(install("claude", &path, command).unwrap(), Outcome::Already {});
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(count_hooks(&text, "claude"), hook_events("claude").len());
+        for event in hook_events("claude") {
+            assert_eq!(commands_in(&text, event), vec![command.to_string()], "{event}");
+        }
+    }
+
+    #[test]
+    fn a_moved_binary_is_replaced_in_place() {
+        let old = "{\n  \"keep\": 1.50,\n  \"hooks\": {\n    \"Stop\": [\n      { \"hooks\": [{ \"type\": \"command\", \"command\": \"other\" }] },\n      { \"hooks\": [{ \"type\": \"command\", \"command\": \"'/old dir/lazier' hook claude\", \"timeout\": 5 }] }\n    ],\n    \"SessionEnd\": [\n      { \"hooks\": [{ \"type\": \"command\", \"command\": \"/older/lazier hook claude\" }] }\n    ]\n  }\n}\n";
+        let path = file_with("moved", old);
         let out = install("claude", &path, CMD).unwrap();
-        assert!(events_of(&out).iter().all(|e| *e != "Stop"));
+        let Outcome::Added { events, updated } = out else { panic!() };
+        assert!(!events.contains(&"Stop") && !events.contains(&"SessionEnd"));
+        assert_eq!(
+            updated,
+            vec![
+                "Stop: updated /old dir/lazier -> /opt/bin/lazier".to_string(),
+                "SessionEnd: updated /older/lazier -> /opt/bin/lazier".to_string(),
+            ]
+        );
         let new = fs::read_to_string(&path).unwrap();
-        assert_eq!(commands_in(&new, "Stop"), vec!["/old/lazier hook claude"]);
-        let Outcome::Added { notes, .. } = out else { panic!() };
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("/old/lazier hook claude"));
+        assert_eq!(commands_in(&new, "Stop"), vec!["other", CMD]);
+        assert_eq!(commands_in(&new, "SessionEnd"), vec![CMD]);
+        assert!(new.contains("\"timeout\": 5"));
+        assert!(new.starts_with("{\n  \"keep\": 1.50,\n  \"hooks\": {\n    \"Stop\": ["));
+        assert_eq!(count_hooks(&new, "claude"), hook_events("claude").len());
+        assert_eq!(fs::read_to_string(sibling(&path, ".lazier-bak")).unwrap(), old);
+        assert_eq!(install("claude", &path, CMD).unwrap(), Outcome::Already {});
+        assert_eq!(fs::read_to_string(&path).unwrap(), new);
+    }
+
+    #[test]
+    fn a_foreign_command_is_kept() {
+        let old = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/other hook claude"},{"type":"command","command":"/x/notlazier hook claude"},{"type":"command","command":"lazier-wrapper hook claude"}]}]}}"#;
+        let path = file_with("foreign", old);
+        install("claude", &path, CMD).unwrap();
+        let new = fs::read_to_string(&path).unwrap();
+        let stop = commands_in(&new, "Stop");
+        assert_eq!(stop.len(), 4);
+        assert_eq!(
+            &stop[..3],
+            [
+                "/usr/bin/other hook claude",
+                "/x/notlazier hook claude",
+                "lazier-wrapper hook claude"
+            ]
+        );
+        assert_eq!(stop[3], CMD);
+    }
+
+    #[test]
+    fn a_moved_hook_is_found_by_the_check_and_healed_for_every_agent() {
+        for agent in AGENTS {
+            let old_cmd = format!("/old/lazier hook {agent}");
+            let new_cmd = format!("/new/lz hook {agent}");
+            let path = file_with(agent, "{}");
+            install(agent, &path, &old_cmd).unwrap();
+            assert!(missing_events(agent, &path, &old_cmd).unwrap().is_empty());
+            assert_eq!(missing_events(agent, &path, &new_cmd).unwrap(), hook_events(agent));
+            let Outcome::Added { events, updated } = install(agent, &path, &new_cmd).unwrap()
+            else {
+                panic!()
+            };
+            assert!(events.is_empty());
+            assert_eq!(updated.len(), hook_events(agent).len());
+            assert!(missing_events(agent, &path, &new_cmd).unwrap().is_empty());
+            let text = fs::read_to_string(&path).unwrap();
+            check_all_events(agent, &text, &new_cmd);
+            assert!(!text.contains("/old/lazier"));
+            assert_eq!(install(agent, &path, &new_cmd).unwrap(), Outcome::Already {});
+        }
     }
 
     #[test]
@@ -665,21 +756,23 @@ mod tests {
         let text = quote_path("C:\\Users\\me\\.cargo\\bin\\lazier.exe", true);
         assert_eq!(text, "'C:/Users/me/.cargo/bin/lazier.exe'");
         let cmd = format!("{text} hook claude");
-        assert!(is_ours(&cmd, "claude"));
+        assert!(is_ours(&cmd, "claude", &cmd));
         assert_eq!(quote_path("C:\\it's\\x", true), "'C:/it'\\''s/x'");
     }
 
     #[test]
     fn knows_its_own_command_in_every_form() {
-        assert!(is_ours("/a/lazier hook claude", "claude"));
-        assert!(is_ours("\"/my apps/lazier\" hook claude", "claude"));
-        assert!(is_ours("'/my apps/lazier' hook claude", "claude"));
-        assert!(is_ours("'/it'\\''s/lazier' hook claude", "claude"));
-        assert!(is_ours("C:\\bin\\lazier.exe hook claude", "claude") || cfg!(unix));
-        assert!(!is_ours("/a/lazier hook codex", "claude"));
-        assert!(!is_ours("/a/other hook claude", "claude"));
-        assert!(!is_ours("'/a/other' hook claude", "claude"));
-        assert!(!is_ours("lazier hook claude --x", "claude"));
+        assert!(is_ours("/a/lazier hook claude", "claude", CMD));
+        assert!(is_ours("\"/my apps/lazier\" hook claude", "claude", CMD));
+        assert!(is_ours("'/my apps/lazier' hook claude", "claude", CMD));
+        assert!(is_ours("'/it'\\''s/lazier' hook claude", "claude", CMD));
+        assert!(is_ours("C:\\bin\\lazier.exe hook claude", "claude", CMD) || cfg!(unix));
+        assert!(!is_ours("/a/lazier hook codex", "claude", CMD));
+        assert!(!is_ours("/a/other hook claude", "claude", CMD));
+        assert!(!is_ours("'/a/other' hook claude", "claude", CMD));
+        assert!(is_ours("'/a/other' hook claude", "claude", "'/a/other' hook claude"));
+        assert!(is_ours("/a/other hook claude", "claude", "\"/a/other\" hook claude"));
+        assert!(!is_ours("lazier hook claude --x", "claude", CMD));
     }
 
     #[cfg(unix)]
@@ -695,7 +788,7 @@ mod tests {
         install("claude", &settings, &command).unwrap();
         let text = fs::read_to_string(&settings).unwrap();
         assert_eq!(commands_in(&text, "Stop"), vec![command.clone()]);
-        assert!(is_ours(&command, "claude"));
+        assert!(is_ours(&command, "claude", &command));
         let out = std::process::Command::new("sh").arg("-c").arg(&command).output().unwrap();
         assert!(out.status.success(), "{dir_name}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap().trim().to_string()
