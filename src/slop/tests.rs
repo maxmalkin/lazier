@@ -1213,6 +1213,17 @@ fn a_session_without_an_id_shows_no_session_word() {
 }
 
 #[test]
+fn the_banner_keeps_a_space_between_the_agent_and_the_message() {
+    let mut m = sample();
+    let mut e = ev(0, Some(crate::agent::State::Waiting), "codex", "report", "approve");
+    e.session = None;
+    m.take_events(5, vec![e]);
+    open_focus(&mut m, 5, 160, 45);
+    let text = screen_text(&mut m, 160, 45);
+    assert!(text.contains("codex approve"), "{text}");
+}
+
+#[test]
 fn counts_use_the_singular_for_one() {
     let mut m = sample();
     m.row_mut(2).unwrap().log.sessions[0].tools = 1;

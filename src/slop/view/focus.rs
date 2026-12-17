@@ -89,6 +89,8 @@ fn render_banner(frame: &mut Frame, area: Rect, m: &Model, r: &Row, marks: &Mark
     left.push(Span::raw(r.agent_name()));
     if let Some(s) = session {
         left.push(dim(format!(" session {s} ")));
+    } else {
+        left.push(Span::raw(" "));
     }
     left.push(bold(msg, Color::White));
     let mut right = vec![];
