@@ -6,10 +6,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use ratatui::DefaultTerminal;
+use ratatui::backend::Backend;
 use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
+use ratatui::{DefaultTerminal, Terminal};
 
 use super::model::{AgentRead, Env, Model, Out};
 use super::time::Marks;
@@ -132,6 +133,11 @@ pub fn absorb(model: &mut Model, first: Msg, rx: &Receiver<Msg>) -> bool {
     changed
 }
 
+pub fn repaint<B: Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
+    let size = terminal.size()?;
+    terminal.resize(Rect::new(0, 0, size.width, size.height))
+}
+
 fn draw(terminal: &mut DefaultTerminal, model: &mut Model) -> Result<Marks> {
     let size = terminal.size()?;
     model.area = Rect::new(0, 0, size.width, size.height);
@@ -187,11 +193,12 @@ fn full_lazier(
         let _ = std::env::set_current_dir(dir);
     }
     let _ = execute!(std::io::stdout(), EnableMouseCapture);
-    let _ = terminal.clear();
+    let _ = repaint(terminal);
     if let Err(e) = ran {
         model.say(false, e.to_string());
     }
     model.engine_restarted();
+    let _ = draw(terminal, model);
     let root: &Path = &model.root;
     live.engine = Some(Engine::start(tx.clone(), root, Some(&model.base.name))?);
     Ok(())

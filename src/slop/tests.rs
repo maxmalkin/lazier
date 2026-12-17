@@ -965,3 +965,20 @@ fn a_rebase_all_holds_enter_until_its_last_result() {
     m.update(done_of(Op::RebaseAll, None));
     assert!(!m.action_runs());
 }
+
+#[test]
+fn a_repaint_clears_the_screen_and_the_next_frame_draws_all_of_it() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let mut m = sample();
+    settle(&mut m);
+    let mut t = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    m.area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let marks = super::time::Marks::default();
+    t.draw(|f| super::view::render(f, &m, &marks)).unwrap();
+    let first = t.backend().to_string();
+    super::run::repaint(&mut t).unwrap();
+    assert!(t.backend().to_string().trim().lines().all(|l| l.trim_matches(['"', ' ']).is_empty()));
+    t.draw(|f| super::view::render(f, &m, &marks)).unwrap();
+    assert_eq!(t.backend().to_string(), first);
+}
