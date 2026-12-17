@@ -505,6 +505,11 @@ impl Engine {
         Ok(Engine { shared, info })
     }
 
+    #[cfg(test)]
+    pub(super) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
     pub fn info(&self) -> &RepoInfo {
         &self.info
     }

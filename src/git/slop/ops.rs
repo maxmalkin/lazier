@@ -13,6 +13,18 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+fn rebase_dir(path: &Path) -> Option<PathBuf> {
+    let git_dir = read_text(path, &["rev-parse", "--absolute-git-dir"])?;
+    ["rebase-merge", "rebase-apply"]
+        .iter()
+        .map(|d| Path::new(&git_dir).join(d))
+        .find(|p| p.exists())
+}
+
+fn started_by(dir: &Path, onto: &str) -> bool {
+    std::fs::read_to_string(dir.join("onto")).is_ok_and(|text| text.trim() == onto)
+}
+
 fn in_tmux() -> bool {
     std::env::var_os("TMUX").is_some_and(|v| !v.is_empty())
 }
@@ -83,15 +95,18 @@ impl Shared {
         if read::local_branch(repo, &name) { format!("refs/heads/{name}") } else { name }
     }
 
-    fn live_counts(&self, repo: &gix::Repository, t: &Target) -> (u32, u32, Merge) {
+    fn base_tip(&self, repo: &gix::Repository) -> Option<String> {
         let base = self.lock().base.name.clone();
-        let (head, tip) = (read_text(&t.path, &["rev-parse", "HEAD"]), read::ref_id(repo, &base));
-        let (Some(head), Some(tip)) = (head, tip) else {
+        read::ref_id(repo, &base)
+    }
+
+    fn live_counts(&self, repo: &gix::Repository, t: &Target, tip: &str) -> (u32, u32, Merge) {
+        let Some(head) = read_text(&t.path, &["rev-parse", "HEAD"]) else {
             return (t.summary.ahead, t.summary.behind, Merge::Unknown);
         };
-        let ahead = read::count_hidden(repo, &head, &tip).unwrap_or(t.summary.ahead);
-        let behind = read::count_hidden(repo, &tip, &head).unwrap_or(t.summary.behind);
-        let merge = match read::merge_conflicts(repo, &tip, &head) {
+        let ahead = read::count_hidden(repo, &head, tip).unwrap_or(t.summary.ahead);
+        let behind = read::count_hidden(repo, tip, &head).unwrap_or(t.summary.behind);
+        let merge = match read::merge_conflicts(repo, tip, &head) {
             _ if ahead == 0 => Merge::Nothing,
             Some(c) if c.is_empty() => Merge::Clean,
             Some(c) => Merge::Conflict(c),
@@ -100,9 +115,9 @@ impl Shared {
         (ahead, behind, merge)
     }
 
-    fn facts(&self, repo: &gix::Repository, t: &Target, busy: bool) -> Facts {
+    fn facts(&self, repo: &gix::Repository, t: &Target, busy: bool, tip: &str) -> Facts {
         let base = self.lock().base.name.clone();
-        let (ahead, behind, merge) = self.live_counts(repo, t);
+        let (ahead, behind, merge) = self.live_counts(repo, t, tip);
         let conflicts = match &merge {
             Merge::Conflict(paths) => paths.clone(),
             _ => Vec::new(),
@@ -125,35 +140,49 @@ impl Shared {
         }
     }
 
-    fn rebase_in(&self, repo: &gix::Repository, path: &Path) -> Ran {
-        let onto = self.base_ref(repo);
-        let mut ran = write_git(path, &["rebase", &onto], WRITE_LIMIT);
-        if !ran.ok {
+    pub(super) fn rebase_in(&self, path: &Path, onto: &str) -> Ran {
+        if rebase_dir(path).is_some() {
+            return Ran { ok: false, lines: vec!["a rebase runs in this worktree already".into()] };
+        }
+        let mut ran = write_git(path, &["rebase", onto], WRITE_LIMIT);
+        if ran.ok {
+            return ran;
+        }
+        if rebase_dir(path).is_some_and(|dir| started_by(&dir, onto)) {
             let undo = write_git(path, &["rebase", "--abort"], QUICK);
-            ran.lines.push(if undo.ok {
-                "rebase aborted".into()
-            } else {
-                "rebase abort failed".into()
-            });
+            let text = if undo.ok { "rebase aborted" } else { "rebase abort failed" };
+            ran.lines.push(text.into());
         }
         ran
     }
 
-    fn fast_forward(&self, t: &Target, branch: &str) -> Ran {
+    pub(super) fn base_holds(&self, wt: &Path) -> bool {
+        let base = self.lock().base.name.clone();
+        let head = read_text(wt, &["symbolic-ref", "-q", "HEAD"]);
+        head.as_deref() == Some(format!("refs/heads/{base}").as_str())
+    }
+
+    fn fast_forward(&self, repo: &gix::Repository, t: &Target, branch: &str, tip: &str) -> Ran {
         let base = self.lock().base.name.clone();
         let full = format!("refs/heads/{base}");
-        let tip = read_text(&t.path, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
-        let old = read_text(&t.path, &["rev-parse", "--verify", &full]);
-        let (Some(tip), Some(old)) = (tip, old) else {
-            return Ran { ok: false, lines: vec!["cannot read the branch ids".into()] };
+        let new = read_text(&t.path, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
+        let Some(new) = new else {
+            return Ran { ok: false, lines: vec!["cannot read the branch id".into()] };
         };
+        if self.base_tip(repo).as_deref() != Some(tip) {
+            return Ran { ok: false, lines: vec!["the base moved, try again".into()] };
+        }
         match self.holder(t.id) {
+            Some(wt) if !self.base_holds(&wt) => Ran {
+                ok: false,
+                lines: vec!["the worktree that holds the base is on another branch now".into()],
+            },
             Some(wt) => write_git(
                 &wt,
                 &["merge", "--ff-only", &format!("refs/heads/{branch}")],
                 WRITE_LIMIT,
             ),
-            None => write_git(&self.root, &["update-ref", &full, &tip, &old], QUICK),
+            None => write_git(&self.root, &["update-ref", &full, &new, tip], QUICK),
         }
     }
 
@@ -166,7 +195,10 @@ impl Shared {
             return refused(Op::Land, Some(id), "another command runs for this row".into(), false);
         };
         let base = self.lock().base.name.clone();
-        let facts = self.facts(repo, &t, busy);
+        let Some(tip) = self.base_tip(repo) else {
+            return refused(Op::Land, Some(id), "cannot read the base".into(), false);
+        };
+        let facts = self.facts(repo, &t, busy, &tip);
         if let Some(text) = refuse_land(&facts) {
             return refused(Op::Land, Some(id), text, false);
         }
@@ -174,12 +206,12 @@ impl Shared {
             return refused(Op::Land, Some(id), "the base is not a local branch".into(), false);
         };
         if facts.behind > 0 {
-            let ran = self.rebase_in(repo, &t.path);
+            let ran = self.rebase_in(&t.path, &tip);
             if !ran.ok {
                 return done(Op::Land, Some(id), ran);
             }
         }
-        let mut ran = self.fast_forward(&t, &branch);
+        let mut ran = self.fast_forward(repo, &t, &branch, &tip);
         if ran.ok {
             ran.lines.insert(0, format!("landed {branch} into {base}"));
             self.push_lo(Job::Base);
@@ -200,11 +232,14 @@ impl Shared {
                 false,
             );
         };
-        let facts = self.facts(repo, &t, busy);
+        let Some(tip) = self.base_tip(repo) else {
+            return refused(Op::Rebase, Some(id), "cannot read the base".into(), false);
+        };
+        let facts = self.facts(repo, &t, busy, &tip);
         if let Some(text) = refuse_rebase(&facts) {
             return refused(Op::Rebase, Some(id), text, false);
         }
-        let ran = self.rebase_in(repo, &t.path);
+        let ran = self.rebase_in(&t.path, &tip);
         self.mark(id, super::rows::Hint::Full);
         done(Op::Rebase, Some(id), ran)
     }
@@ -212,9 +247,10 @@ impl Shared {
     fn rebase_all(&self, repo: &gix::Repository, busy: &[RowId]) {
         let ids: Vec<RowId> = self.lock().rows.keys().copied().collect();
         let mut rows = Vec::new();
+        let tip = self.base_tip(repo).unwrap_or_default();
         for id in ids {
             if let Some(t) = self.target(id).filter(|t| t.summary.behind > 0) {
-                rows.push((id, self.facts(repo, &t, busy.contains(&id))));
+                rows.push((id, self.facts(repo, &t, busy.contains(&id), &tip)));
             }
         }
         let targets = rebase_all_targets(&rows);
@@ -254,7 +290,8 @@ impl Shared {
                 false,
             );
         };
-        if let Some(no) = refuse_remove(&self.facts(repo, &t, busy), force) {
+        let tip = self.base_tip(repo).unwrap_or_default();
+        if let Some(no) = refuse_remove(&self.facts(repo, &t, busy, &tip), force) {
             return refused(Op::Remove, Some(id), no.text, no.can_force);
         }
         let path = t.path.to_string_lossy().into_owned();

@@ -49,3 +49,74 @@ fn a_progress_line_keeps_only_its_last_piece() {
     assert!(done.output.iter().any(|l| l == "step two"), "{:?}", done.output);
     let _ = git_in(&feat, &["status", "--short"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn land_stops_when_the_base_moves_after_the_rebase() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    commit_in(&feat, "a.txt", "a\n");
+    fix.commit("m.txt", "m\n");
+    fix.git(&["checkout", "--quiet", "-b", "work"]);
+    let common = fix.main.join(".git");
+    let script = format!(
+        "G=\"git --git-dir={}\"\nT=$($G rev-parse main^{{tree}})\nC=$($G commit-tree $T -p main -m RACE)\n$G update-ref refs/heads/main $C\n",
+        common.display()
+    );
+    hook(&fix, "post-rewrite", &script);
+    let (engine, rx, mut view) = boot(&fix, "main");
+    let id = view.id_of(&feat);
+    let done = view.ask(&engine, &rx, Request::Land { id, busy: false });
+    assert!(!done.ok && !done.refused, "{done:?}");
+    assert!(done.output.iter().any(|l| l == "the base moved, try again"), "{done:?}");
+    let log = fix.git(&["log", "--format=%s", "main"]);
+    assert_eq!(log, "RACE\nedit m.txt\nedit start.txt");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rebase_that_never_started_is_not_aborted() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    commit_in(&feat, "a.txt", "a\n");
+    fix.commit("m.txt", "m\n");
+    hook(&fix, "pre-rebase", "echo nope >&2; exit 1");
+    let (engine, rx, mut view) = boot(&fix, "main");
+    let id = view.id_of(&feat);
+    let done = view.ask(&engine, &rx, Request::Rebase { id, busy: false });
+    assert!(!done.ok && !done.refused, "{done:?}");
+    assert!(done.output.iter().all(|l| !l.contains("abort")), "{done:?}");
+}
+
+#[test]
+fn a_rebase_of_someone_else_is_left_alone() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    commit_in(&feat, "start.txt", "mine\n");
+    fix.commit("start.txt", "theirs\n");
+    let (engine, _rx, _view) = boot(&fix, "main");
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&feat)
+        .args(["rebase", "main"])
+        .output()
+        .unwrap();
+    assert!(!status.status.success());
+    let git_dir = git_in(&feat, &["rev-parse", "--absolute-git-dir"]);
+    let theirs = std::path::Path::new(&git_dir).join("rebase-merge");
+    assert!(theirs.exists());
+    let tip = git_in(&feat, &["rev-parse", "HEAD"]);
+    let ran = engine.shared().rebase_in(&feat, &tip);
+    assert!(!ran.ok && ran.lines[0].contains("already"), "{:?}", ran.lines);
+    assert!(theirs.exists());
+    assert!(!ran.lines.iter().any(|l| l.contains("aborted")), "{:?}", ran.lines);
+}
+
+#[test]
+fn the_base_worktree_must_still_be_on_the_base() {
+    let fix = Fix::new();
+    let (engine, _rx, _view) = boot(&fix, "main");
+    assert!(engine.shared().base_holds(&fix.main));
+    fix.git(&["checkout", "--quiet", "-b", "work"]);
+    assert!(!engine.shared().base_holds(&fix.main));
+}
