@@ -94,7 +94,8 @@ works in its own git worktree. Run:
 lazier --mode slop
 ```
 
-`--mode base` is the normal view. It is the default.
+`--mode base` is the normal view. It is the default. `--base <branch>` sets
+the branch that the worktrees land on. Without it, lazier uses `main` or `master`.
 
 The board lists every worktree. The ones that need you come first. For each
 one you see what it changed, its diff, and which files clash with another
@@ -111,6 +112,10 @@ and scroll with the wheel.
 | `t` | Go to the agent terminal (in tmux) |
 | `l` | Land the worktree |
 | `r` | Rebase it onto the base |
+| `R` | Rebase every worktree that is behind |
+| `b` | Copy a brief for the agent (Focus screen) |
+| `y` | Copy the brief (Land screen) |
+| `s` | Send the brief to the agent pane (Land screen, in tmux) |
 | `n` | New worktree |
 | `d` | Remove the worktree |
 | `?` | All keys |

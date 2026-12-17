@@ -60,7 +60,20 @@ pub fn git_found() -> bool {
         .is_ok_and(|s| s.success())
 }
 
+pub fn mouse_off(out: &mut impl Write) -> std::io::Result<()> {
+    execute!(out, DisableMouseCapture)
+}
+
+fn mouse_off_on_panic() {
+    let old = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = mouse_off(&mut std::io::stdout());
+        old(info);
+    }));
+}
+
 pub fn run(terminal: &mut DefaultTerminal, base: Option<&str>) -> Result<()> {
+    mouse_off_on_panic();
     let (tx, rx) = mpsc::channel();
     let cwd = std::env::current_dir()?;
     let engine = Engine::start(tx.clone(), &cwd, base)?;
@@ -68,7 +81,7 @@ pub fn run(terminal: &mut DefaultTerminal, base: Option<&str>) -> Result<()> {
     event::spawn_input(tx.clone(), pause.clone());
     execute!(std::io::stdout(), EnableMouseCapture)?;
     let result = session(terminal, engine, &tx, &rx, &pause);
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    let _ = mouse_off(&mut std::io::stdout());
     result
 }
 

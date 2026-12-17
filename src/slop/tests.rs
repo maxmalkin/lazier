@@ -1267,3 +1267,12 @@ fn hidden_labels_do_not_set_the_deadline() {
     assert_eq!(shown, Some(1));
     assert!(hidden.is_none_or(|s| s > 60), "{hidden:?}");
 }
+
+#[test]
+fn the_panic_cleanup_writes_the_mouse_off_codes() {
+    let mut out = Vec::new();
+    super::run::mouse_off(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("\x1b[?1000l"), "{text:?}");
+    assert!(text.contains("\x1b[?1006l"), "{text:?}");
+}
