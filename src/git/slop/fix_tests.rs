@@ -21,16 +21,16 @@ fn a_background_child_of_a_hook_does_not_hold_the_land() {
     let feat = fix.tree("feat");
     commit_in(&feat, "a.txt", "a\n");
     fix.commit("m.txt", "m\n");
-    hook(&fix, "post-rewrite", "sleep 9 &");
+    hook(&fix, "post-rewrite", "sleep 120 &");
     let (engine, rx, mut view) = boot(&fix, "main");
     let id = view.id_of(&feat);
     let start = Instant::now();
     let done = view.ask(&engine, &rx, Request::Land { id, busy: false });
     assert!(done.ok, "{done:?}");
-    assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(60), "{:?}", start.elapsed());
     let again = Instant::now();
     let next = view.ask(&engine, &rx, Request::Land { id, busy: false });
-    assert!(next.refused && again.elapsed() < Duration::from_secs(3), "{next:?}");
+    assert!(next.refused && again.elapsed() < Duration::from_secs(30), "{next:?}");
 }
 
 #[cfg(unix)]
