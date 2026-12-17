@@ -163,7 +163,7 @@ fn fill_summaries(m: &mut Model) {
         file("src/main.rs", 'M', "C", 18, 2),
         file("src/keys.rs", 'M', "C", 25, 45),
     ];
-    let merge = vec![file("src/git/land.rs", 'A', "C", 98, 0), file("src/app.rs", 'M', "S", 62, 1)];
+    let merge = vec![file("src/git/land.rs", 'A', "C", 98, 0), file("src/app.rs", 'M', "C", 62, 1)];
     let docs = vec![file("README.md", 'M', "C", 57, 0)];
     let watch =
         vec![file("src/git/watch.rs", 'M', "CW", 31, 12), file("src/event.rs", 'M', "S", 12, 4)];

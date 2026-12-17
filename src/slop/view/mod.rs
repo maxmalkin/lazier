@@ -140,6 +140,8 @@ fn bar(m: &Model, width: usize) -> Line<'static> {
 }
 
 pub use common::max_scroll;
+#[cfg(test)]
+pub use land::land_rows;
 
 pub fn panel_len(m: &Model, panel: u8) -> usize {
     match (m.screen, panel) {
@@ -147,6 +149,9 @@ pub fn panel_len(m: &Model, panel: u8) -> usize {
         (Screen::Board, 2) => m.row(m.selected).map_or(0, |r| data::activity(m, r).len()),
         (Screen::Focus(id), 0) => focus::diff_lines(m, id).len(),
         (Screen::Focus(id), 2) => m.row(id).map_or(0, |r| data::activity(m, r).len()),
+        (Screen::Land, 2) => land::touch_lines(m, &land::land_rows(m)).len(),
+        (Screen::Land, 3) => land::conflict_len(m),
+        (Screen::Land, 4) => land::brief_len(m),
         (Screen::Board, 4) => board::grid_lines(m).len() + 1 + data::clash_lines(m).len(),
         _ => 0,
     }

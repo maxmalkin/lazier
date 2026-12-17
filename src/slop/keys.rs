@@ -127,6 +127,78 @@ impl Model {
         }
     }
 
+    pub fn land_key(&mut self, code: KeyCode) {
+        let len = self.queue().len();
+        self.land_cur = self.land_cur.min(len.saturating_sub(1));
+        if let Some(d) = step(code) {
+            return self.land_step(d, len);
+        }
+        let id = self.current();
+        match (code, id) {
+            (KeyCode::Esc | KeyCode::Char('q'), _) => self.go_board(),
+            (KeyCode::Char('J'), _) => self.move_queued(1),
+            (KeyCode::Char('K'), _) => self.move_queued(-1),
+            (KeyCode::Char('R'), _) => self.do_rebase_all(),
+            (KeyCode::Char('l'), Some(id)) => self.confirm_land(id),
+            (KeyCode::Char('r'), Some(id)) => self.do_rebase(id),
+            (KeyCode::Char('y'), Some(id)) => self.want_brief(id, BriefUse::Copy),
+            (KeyCode::Char('s'), Some(id)) => self.send_brief(id),
+            (KeyCode::PageDown, _) => self.scroll_page(1),
+            (KeyCode::PageUp, _) => self.scroll_page(-1),
+            (KeyCode::Char(c @ ('1'..='4')), _) => self.land_panel(c as u8 - b'0'),
+            _ => {}
+        }
+    }
+
+    fn land_step(&mut self, d: isize, len: usize) {
+        if matches!(self.focus, 2..=4) {
+            return self.scroll_by(self.focus, d);
+        }
+        let at = self.land_cur.saturating_add_signed(d).min(len.saturating_sub(1));
+        self.set_land_cur(at);
+    }
+
+    pub fn set_land_cur(&mut self, at: usize) {
+        if at != self.land_cur {
+            self.land_cur = at;
+            self.scroll = [0; 8];
+        }
+    }
+
+    fn move_queued(&mut self, d: isize) {
+        let mut q = self.queue();
+        let from = self.land_cur;
+        let Some(to) = from.checked_add_signed(d).filter(|t| *t < q.len() && from < q.len()) else {
+            return;
+        };
+        q.swap(from, to);
+        self.land_queue = q;
+        self.land_cur = to;
+    }
+
+    fn send_brief(&mut self, id: u32) {
+        if !self.env.in_tmux {
+            return self
+                .say(false, "lazier is not in tmux: start it inside tmux to send the brief");
+        }
+        if self.pane_of(id).is_none() {
+            return self.say(false, "no tmux pane is known for this row: copy the brief with y");
+        }
+        self.want_brief(id, BriefUse::Send);
+    }
+
+    fn land_panel(&mut self, panel: u8) {
+        let old = self.lower;
+        if panel >= 2 {
+            self.lower = panel;
+        }
+        if layout::find(self, panel).is_some() {
+            self.focus = panel;
+        } else {
+            self.lower = old;
+        }
+    }
+
     fn focus_panel(&mut self, panel: u8) {
         let old = self.lower;
         if panel <= 3 {

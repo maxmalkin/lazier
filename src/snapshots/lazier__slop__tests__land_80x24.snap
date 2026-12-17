@@ -1,0 +1,28 @@
+---
+source: src/slop/tests.rs
+expression: t.backend()
+---
+" lazier · slop  › land  onto main@5444296  how: rebase, then fast-forward       "
+"┌[1]─Land queue────────────────────────────────────────────────────────────────┃"
+"│#  branch                agent      up to date vs base         vs rows above  ┃"
+"│1  merge-tree-check      ✓ done     ↓1 behind  ✓ clean         ✓              ┃"
+"│   ready after a rebase: r, then l.                                           ┃"
+"│2  docs-slop             ✓ done     ✓          ▲ README.md     ✓              ┃"
+"│   clash with main in README.md: copy the brief (y).                          ┃"
+"│3  bench-worktrees       ○ exited   ↓38 behind ▲ bench/run.sh  ✓              ┃"
+"│   clash with main in bench/run.sh, bench/worktrees.sh: copy the brief (y).   ┃"
+"│4  slop-board            ● waiting  ✓          ✓ clean         ▲ src/app.rs   ┃"
+"│   wait: the agent asks you something. After #1 lands it can clash in src/app.│"
+"│                                                                              │"
+"└────────────────────────────────────────────────────────────────────────1 of 5┘"
+"┌[4]─Brief for the agent (y copies it)─────────────────────────────────────────┐"
+"│Rebase the branch merge-tree-check onto main (5444296).                       │"
+"│git reports no clash now.                                                     │"
+"│Rebase onto main, resolve each clash, and run the tests. Do not push.         │"
+"│                                                                              │"
+"│Any agent can take this: paste it into the agent.                             │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"└──────────────────────────────────────────────────────────────────────────────┘"
+"Land: l | Rebase: r | Rebase all: R | Move: J/K | Pick: j/k | Copy brief: y …   "

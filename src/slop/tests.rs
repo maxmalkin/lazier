@@ -430,3 +430,129 @@ fn focus_keys_land_rebase_and_terminal() {
         ]
     );
 }
+
+fn open_land(m: &mut Model, w: u16, h: u16) {
+    m.select_row(3);
+    key(m, 'L');
+    m.area = ratatui::layout::Rect::new(0, 0, w, h);
+    settle(m);
+}
+
+#[test]
+fn land_160x45() {
+    let mut m = sample();
+    open_land(&mut m, 160, 45);
+    key(&mut m, 'j');
+    settle(&mut m);
+    snap("lazier__slop__tests__land_160x45", &mut m, 160, 45);
+}
+
+#[test]
+fn land_80x24() {
+    let mut m = sample();
+    open_land(&mut m, 80, 24);
+    snap("lazier__slop__tests__land_80x24", &mut m, 80, 24);
+}
+
+#[test]
+fn the_queue_and_its_verdicts() {
+    use super::view::land_rows;
+    let mut m = sample();
+    open_land(&mut m, 160, 45);
+    let rows = land_rows(&m);
+    let ids: Vec<u32> = rows.iter().map(|r| r.id).collect();
+    assert_eq!(ids, [3, 4, 7, 2, 5]);
+    let say = |i: usize| rows[i].verdict.0.clone();
+    assert_eq!(say(0), "ready after a rebase: r, then l.");
+    assert_eq!(rows[0].up.0, "↓1 behind");
+    assert_eq!(say(1), "clash with main in README.md: copy the brief (y).");
+    assert!(say(2).starts_with("clash with main in bench/run.sh, bench/worktrees.sh"));
+    assert_eq!(
+        say(3),
+        "wait: the agent asks you something. After #1 lands it can clash in src/app.rs."
+    );
+    assert_eq!(say(4), "wait: the agent works. After #4 lands it can clash in src/event.rs.");
+    assert_eq!(rows[3].above.0, "▲ src/app.rs");
+    assert_eq!(rows[0].above.0, "✓");
+    assert_eq!(rows[1].base.0, "▲ README.md");
+}
+
+#[test]
+fn land_keys_move_pick_and_act() {
+    let mut m = sample();
+    m.env.in_tmux = true;
+    open_land(&mut m, 160, 45);
+    assert_eq!(m.current(), Some(3));
+    key(&mut m, 'j');
+    assert_eq!(m.current(), Some(4));
+    key(&mut m, 'J');
+    assert_eq!(m.queue(), [3, 7, 4, 2, 5]);
+    assert_eq!(m.current(), Some(4));
+    key(&mut m, 'K');
+    key(&mut m, 'K');
+    assert_eq!(m.queue(), [4, 3, 7, 2, 5]);
+    key(&mut m, 'K');
+    assert_eq!(m.queue(), [4, 3, 7, 2, 5]);
+    m.out.clear();
+    key(&mut m, 'r');
+    assert_eq!(asked(&mut m), ["Req(Rebase { id: 4, busy: false })"]);
+    key(&mut m, 'R');
+    assert_eq!(asked(&mut m), ["Req(RebaseAll { busy: [2, 5, 6] })"]);
+    key(&mut m, 'l');
+    key(&mut m, 'y');
+    assert_eq!(asked(&mut m), ["Req(Land { id: 4, busy: false })"]);
+    code(&mut m, KeyCode::Esc);
+    assert_eq!(m.screen, Screen::Board);
+}
+
+#[test]
+fn land_asks_for_the_conflict_and_the_brief_of_the_picked_row() {
+    let mut m = sample();
+    open_land(&mut m, 160, 45);
+    key(&mut m, 'j');
+    let got = debug_out_peek(&m);
+    assert!(
+        got.iter().any(|s| s.contains("Conflict { id: 4") && s.contains("README.md")),
+        "{got:?}"
+    );
+    assert!(got.iter().any(|s| s.starts_with("Req(Brief(4))")), "{got:?}");
+    settle(&mut m);
+    assert!(m.conflict.get(&(4, "README.md".to_string())).is_some());
+    assert!(m.brief_text(4).unwrap().contains("a clash in README.md"));
+}
+
+#[test]
+fn y_copies_and_s_sends_the_brief() {
+    let mut m = sample();
+    open_land(&mut m, 160, 45);
+    key(&mut m, 'j');
+    settle(&mut m);
+    key(&mut m, 'y');
+    answer(&mut m);
+    let got = debug_out(&mut m);
+    assert!(
+        got.iter()
+            .any(|s| s.starts_with("Req(Copy(\"Rebase the branch docs-slop onto main (5444296).")),
+        "{got:?}"
+    );
+    key(&mut m, 's');
+    assert_eq!(m.message.as_ref().map(|x| x.0), Some(false));
+    assert!(m.message.as_ref().unwrap().1.contains("not in tmux"));
+    m.env.in_tmux = true;
+    key(&mut m, 's');
+    assert!(m.message.as_ref().unwrap().1.contains("no tmux pane"));
+    code(&mut m, KeyCode::Esc);
+    m.select_row(2);
+    key(&mut m, 'L');
+    assert_eq!(m.current(), Some(2));
+    settle(&mut m);
+    key(&mut m, 's');
+    answer(&mut m);
+    let got = debug_out(&mut m);
+    assert!(
+        got.iter()
+            .any(|s| s
+                .starts_with("Req(TmuxSend { pane: \"%4\", text: \"Rebase the branch slop-board")),
+        "{got:?}"
+    );
+}
