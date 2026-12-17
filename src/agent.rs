@@ -270,7 +270,9 @@ fn some_cut(text: Option<&str>, max: usize) -> Option<String> {
 fn relative(file: &str, root: &Path) -> String {
     match Path::new(file).strip_prefix(root) {
         Ok(r) if r.as_os_str().is_empty() => ".".to_string(),
-        Ok(r) => r.to_string_lossy().into_owned(),
+        Ok(r) => {
+            r.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+        }
         Err(_) => file.to_string(),
     }
 }
@@ -802,7 +804,7 @@ mod tests {
         let ev = map("PostToolUse", extra).unwrap();
         assert_eq!(ev.state, Some(State::Working));
         assert_eq!(ev.tool.as_deref(), Some("Edit"));
-        assert_eq!(ev.path.as_deref(), Some(Path::new("src").join("a.rs").to_str().unwrap()));
+        assert_eq!(ev.path.as_deref(), Some("src/a.rs"));
         assert_eq!(ev.msg, ev.path);
         let far = r#","tool_name":"Read","tool_input":{"file_path":"/elsewhere/x.txt"}"#;
         assert_eq!(map("PostToolUse", far).unwrap().path.as_deref(), Some("/elsewhere/x.txt"));
