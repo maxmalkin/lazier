@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
-use super::common::{Table, bold, dim, fg, pad, rows_panel, text_panel};
+use super::common::{Table, bold, clip, dim, fg, pad, rows_panel, text_panel};
 use super::data::knows;
 use crate::slop::layout::{self, Pane};
 use crate::slop::model::{HookState, Model, Row};
@@ -114,7 +114,9 @@ pub fn event_lines(r: Option<&Row>) -> Vec<Line<'static>> {
 fn format(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
     let r = picked(m);
     let name = r.map_or(String::new(), Row::name);
-    let lines = event_lines(r);
+    let w = usize::from(p.rect.width.saturating_sub(2));
+    let lines: Vec<Line<'static>> =
+        event_lines(r).into_iter().map(|l| Line::from(clip(l.spans, w))).collect();
     text_panel(frame, p.rect, &format!("[4]─Format─agent.jsonl─{name}"), on, &lines, m.scroll[4]);
 }
 

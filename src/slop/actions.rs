@@ -5,6 +5,9 @@ use crate::install::Outcome;
 impl Model {
     pub fn confirm_land(&mut self, id: RowId) {
         let Some(r) = self.row(id) else { return };
+        if r.meta.main {
+            return self.say(false, "this is the base branch: nothing to land");
+        }
         let text = format!(
             "Land {} onto {}?\nIt is rebased first, then {} moves forward.",
             r.name(),

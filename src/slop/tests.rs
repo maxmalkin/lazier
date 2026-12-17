@@ -1106,3 +1106,97 @@ fn the_land_conflict_shows_the_base_and_the_branch_on_the_markers() {
     assert!(text.contains("<<<<<<< main"), "{text}");
     assert!(text.contains(">>>>>>> docs-slop"), "{text}");
 }
+
+#[test]
+fn land_on_the_base_row_is_refused_before_the_confirm() {
+    let mut m = sample();
+    m.select_row(1);
+    key(&mut m, 'l');
+    assert!(matches!(m.overlay, Overlay::None));
+    assert!(m.message.as_ref().is_some_and(|x| !x.0 && x.1.contains("base branch")));
+    open_focus(&mut m, 1, 160, 45);
+    key(&mut m, 'l');
+    assert!(matches!(m.overlay, Overlay::None));
+}
+
+#[test]
+fn a_detached_worktree_says_detached_at_the_short_id() {
+    let mut m = sample();
+    {
+        let r = m.row_mut(3).unwrap();
+        r.meta.branch = None;
+        r.summary.as_mut().unwrap().branch = None;
+        r.summary.as_mut().unwrap().head = "abcdef0123456".to_string();
+    }
+    open_focus(&mut m, 3, 200, 45);
+    let text = screen_text(&mut m, 200, 45);
+    let head = text.lines().next().unwrap();
+    assert!(head.contains("detached at abcdef0"), "{head}");
+    assert!(!head.contains("branch "), "{head}");
+}
+
+#[test]
+fn a_session_without_an_id_shows_no_session_word() {
+    let mut m = sample();
+    open_focus(&mut m, 5, 160, 45);
+    let text = screen_text(&mut m, 160, 45);
+    assert!(text.contains("codex"), "{text}");
+    assert!(!text.contains("session code"), "{text}");
+    let mut m = sample();
+    open_focus(&mut m, 2, 160, 45);
+    assert!(screen_text(&mut m, 160, 45).contains("session 4f1c"));
+}
+
+#[test]
+fn counts_use_the_singular_for_one() {
+    let mut m = sample();
+    m.row_mut(2).unwrap().log.sessions[0].tools = 1;
+    m.row_mut(2).unwrap().log.sessions[0].subs = 1;
+    open_focus(&mut m, 2, 160, 45);
+    let text = screen_text(&mut m, 160, 45);
+    assert!(
+        text.contains("1 tool call ")
+            || text.contains("1 tool call·")
+            || text.contains("1 tool call "),
+        "{text}"
+    );
+    assert!(!text.contains("1 tool calls"));
+    assert!(text.contains("1 subagent run"));
+    assert!(!text.contains("1 subagent runs"));
+}
+
+#[test]
+fn the_clash_grid_says_how_many_columns_it_cut() {
+    let m = sample();
+    let wide: Vec<String> = super::view::grid_lines_for_test(&m, 60);
+    assert!(!wide[0].contains('+'), "{}", wide[0]);
+    let narrow = super::view::grid_lines_for_test(&m, 30);
+    assert!(narrow[0].contains("+"), "{}", narrow[0]);
+    assert!(narrow.iter().all(|l| l.chars().count() <= 30), "{narrow:?}");
+}
+
+#[test]
+fn a_long_event_line_in_agents_ends_with_an_ellipsis() {
+    let mut m = sample();
+    open_agents(&mut m, 80, 24);
+    key(&mut m, 'j');
+    code(&mut m, KeyCode::Tab);
+    m.lower = 4;
+    let text = screen_text(&mut m, 160, 45);
+    let line = text.lines().find(|l| l.contains("\"t\":") && l.contains('…'));
+    assert!(line.is_some(), "{text}");
+}
+
+#[test]
+fn only_the_newest_fifty_sessions_are_kept() {
+    let mut m = sample();
+    let log = &mut m.row_mut(2).unwrap().log;
+    for i in 0..80u64 {
+        let mut e = ev(100 - i.min(99), Some(crate::agent::State::Working), "claude", "hook", "x");
+        e.session = Some(format!("s{i:03}"));
+        log.apply(vec![e]);
+    }
+    assert_eq!(log.sessions.len(), 50);
+    assert!(log.sessions.iter().any(|s| s.id == "s079"));
+    assert!(log.sessions.iter().all(|s| s.id != "s000"));
+}

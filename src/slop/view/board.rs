@@ -174,7 +174,7 @@ fn diff(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
 }
 
 fn clashes(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
-    let mut lines = grid_lines(m);
+    let mut lines = grid_lines(m, p.rect.width.saturating_sub(2) as usize);
     lines.push(Line::default());
     for c in clash_lines(m) {
         let color = if c.base { Color::Red } else { Color::LightYellow };
@@ -183,10 +183,15 @@ fn clashes(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
     text_panel(frame, p.rect, "[4]─Clashes", on, &lines, m.scroll[4]);
 }
 
-pub fn grid_lines(m: &Model) -> Vec<Line<'static>> {
+pub fn grid_lines(m: &Model, width: usize) -> Vec<Line<'static>> {
     let rows: Vec<&Row> = m.sorted().collect();
+    let fit = width.saturating_sub(14) / 3;
+    let shown = if rows.len() <= fit { rows.len() } else { fit.saturating_sub(1) };
     let mut head = vec![Span::raw(" ".repeat(9)), dim(pad("main", 5))];
-    head.extend(rows.iter().map(|r| dim(pad(&r.tag.to_string(), 3))));
+    head.extend(rows.iter().take(shown).map(|r| dim(pad(&r.tag.to_string(), 3))));
+    if shown < rows.len() {
+        head.push(fg(format!("+{}", rows.len() - shown), Color::LightYellow));
+    }
     let mut out = vec![Line::from(head)];
     for r in &rows {
         let mut cells = vec![Span::raw(format!("{} ", r.tag)), Span::raw(pad(&r.name(), 7))];
@@ -196,7 +201,7 @@ pub fn grid_lines(m: &Model) -> Vec<Line<'static>> {
         } else {
             fg(pad(&format!("▲{n}"), 5), Color::Red)
         });
-        for c in &rows {
+        for c in rows.iter().take(shown) {
             cells.push(grid_cell(m, r.id(), c.id()));
         }
         out.push(Line::from(cells));

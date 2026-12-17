@@ -178,6 +178,11 @@ fn bar(m: &Model, width: usize) -> Line<'static> {
 
 #[cfg(test)]
 pub use agents::hook_lines_for_test;
+#[cfg(test)]
+pub fn grid_lines_for_test(m: &Model, width: usize) -> Vec<String> {
+    let lines = board::grid_lines(m, width);
+    lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect()
+}
 pub use agents::hook_starts;
 pub use common::max_scroll;
 #[cfg(test)]
@@ -219,7 +224,15 @@ pub fn panel_len(m: &Model, panel: u8) -> usize {
         (Screen::Land, 3) => land::conflict_len(m),
         (Screen::Land, 4) => land::brief_len(m),
         (Screen::Agents, 5) => agents::hook_lines(m, false).0.len(),
-        (Screen::Board, 4) => board::grid_lines(m).len() + 1 + data::clash_lines(m).len(),
+        (Screen::Board, 4) => {
+            board::grid_lines(
+                m,
+                layout::find(m, 4).map_or(60, |r| usize::from(r.width.saturating_sub(2))),
+            )
+            .len()
+                + 1
+                + data::clash_lines(m).len()
+        }
         _ => 0,
     }
 }

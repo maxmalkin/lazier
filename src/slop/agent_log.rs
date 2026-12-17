@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use crate::agent::{Event, State};
 
 pub const KEEP_EVENTS: usize = 400;
+pub const SESSIONS_KEEP: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -37,6 +38,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
     pub id: String,
+    pub named: bool,
     pub agent: String,
     pub state: Option<State>,
     pub msg: Option<String>,
@@ -93,10 +95,12 @@ impl AgentLog {
     }
 
     fn note_session(&mut self, ev: &Event) {
+        let named = ev.session.is_some();
         let id = ev.session.clone().unwrap_or_else(|| ev.agent.clone());
         let at = self.sessions.iter().position(|s| s.id == id).unwrap_or_else(|| {
             let fresh = Session {
                 id,
+                named,
                 agent: ev.agent.clone(),
                 state: None,
                 msg: None,
@@ -106,6 +110,7 @@ impl AgentLog {
                 subs: 0,
             };
             self.sessions.push(fresh);
+            self.trim_sessions();
             self.sessions.len() - 1
         });
         let s = &mut self.sessions[at];
@@ -117,6 +122,13 @@ impl AgentLog {
         }
         if ev.msg.is_some() && !ev.sub {
             s.msg = ev.msg.clone();
+        }
+    }
+
+    fn trim_sessions(&mut self) {
+        while self.sessions.len() > SESSIONS_KEEP {
+            let oldest = (0..self.sessions.len() - 1).min_by_key(|i| self.sessions[*i].last);
+            self.sessions.remove(oldest.unwrap_or(0));
         }
     }
 

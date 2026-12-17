@@ -43,8 +43,8 @@ pub fn header(m: &Model, id: RowId) -> Vec<Span<'static>> {
         sep(),
         Span::raw(super::home_path(&r.meta.path)),
         sep(),
-        dim("branch "),
-        fg(r.name(), Color::Blue),
+        dim(branch_label(r).0),
+        fg(branch_label(r).1, Color::Blue),
         dim(" · base "),
         fg(super::base_text(m), Color::Magenta),
     ];
@@ -69,13 +69,22 @@ pub fn hints(tmux: bool) -> Vec<(&'static str, &'static str)> {
     v
 }
 
+fn branch_label(r: &Row) -> (&'static str, String) {
+    let attached = r.summary.as_ref().map_or(r.meta.branch.is_some(), |s| s.branch.is_some());
+    if attached {
+        return ("branch ", r.name());
+    }
+    let head = r.summary.as_ref().map_or(r.meta.head.as_str(), |s| s.head.as_str());
+    ("detached at ", head.chars().take(7).collect())
+}
+
 fn render_banner(frame: &mut Frame, area: Rect, m: &Model, r: &Row, marks: &Marks) {
     let kind = r.kind(m.now);
     let (word, color) = badge(kind);
     let word = word.split_once(' ').map_or(word, |(_, w)| w);
     let since = age(marks, r.log.last.t, m.now);
     let msg = r.log.last.msg.clone().unwrap_or_default();
-    let session = r.log.sessions.last().map(|s| s.id.chars().take(4).collect::<String>());
+    let session = r.log.sessions.last().filter(|s| s.named).map(|s| short_id(&s.id));
     let mut left = vec![bold(format!("{} {word} {since}", glyph_of(kind)), color), Span::raw("  ")];
     left.push(Span::raw(r.agent_name()));
     if let Some(s) = session {
@@ -97,6 +106,14 @@ fn render_banner(frame: &mut Frame, area: Rect, m: &Model, r: &Row, marks: &Mark
     }
 }
 
+fn short_id(id: &str) -> String {
+    id.chars().take(4).collect()
+}
+
+fn plural(n: u32, noun: &str) -> String {
+    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
+}
+
 fn glyph_of(kind: Kind) -> char {
     badge(kind).0.chars().next().unwrap_or(' ')
 }
@@ -114,20 +131,19 @@ fn session_state(s: Option<State>) -> (&'static str, Color) {
 
 fn session_lines(s: &Session, w: usize, now: u64, marks: &Marks) -> Vec<Line<'static>> {
     let (word, color) = session_state(s.state);
-    let short: String = s.id.chars().take(4).collect();
+    let id = if s.named { format!(" · session {}", short_id(&s.id)) } else { String::new() };
     let first = lr(
-        vec![
-            bold(format!("{word:<7}"), color),
-            Span::raw(format!("{} · session {short}", s.agent)),
-        ],
+        vec![bold(format!("{word:<7}"), color), Span::raw(format!("{}{id}", s.agent))],
         vec![dim(age(marks, s.last, now))],
         w,
     );
     let what =
         Line::from(vec![Span::raw("  "), fg(s.msg.clone().unwrap_or_default(), Color::Gray)]);
-    let subs = if s.subs > 0 { format!(" · {} subagent runs", s.subs) } else { String::new() };
+    let subs =
+        if s.subs > 0 { format!(" · {}", plural(s.subs, "subagent run")) } else { String::new() };
     let started = age(marks, s.start, now);
-    let meta = format!("  started {started} ago · {} tool calls{subs}", s.tools);
+    let tools = plural(s.tools, "tool call");
+    let meta = format!("  started {started} ago · {tools}{subs}");
     vec![first, what, Line::from(dim(meta))]
 }
 
