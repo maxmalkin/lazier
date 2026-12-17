@@ -16,13 +16,7 @@ pub enum Json {
 
 impl Json {
     pub fn parse(text: &str) -> Result<Json, String> {
-        let mut p = Parser { s: text.as_bytes(), i: 0 };
-        let v = p.value(0)?;
-        p.ws();
-        if p.i != p.s.len() {
-            return Err(p.err("extra text after the value"));
-        }
-        Ok(v)
+        Node::parse(text).map(Node::into_json)
     }
 
     pub fn get(&self, key: &str) -> Option<&Json> {
@@ -72,6 +66,63 @@ impl Json {
 
     pub fn str_at(&self, key: &str) -> Option<&str> {
         self.get(key)?.as_str()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub start: usize,
+    pub end: usize,
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Leaf(Json),
+    Arr(Vec<Node>),
+    Obj(Vec<Member>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    pub key: String,
+    pub key_start: usize,
+    pub value: Node,
+}
+
+impl Node {
+    pub fn parse(text: &str) -> Result<Node, String> {
+        let mut p = Parser { s: text.as_bytes(), i: 0 };
+        let v = p.value(0)?;
+        p.ws();
+        if p.i != p.s.len() {
+            return Err(p.err("extra text after the value"));
+        }
+        Ok(v)
+    }
+
+    pub fn into_json(self) -> Json {
+        match self.kind {
+            Kind::Leaf(v) => v,
+            Kind::Arr(items) => Json::Arr(items.into_iter().map(Node::into_json).collect()),
+            Kind::Obj(items) => {
+                Json::Obj(items.into_iter().map(|m| (m.key, m.value.into_json())).collect())
+            }
+        }
+    }
+
+    pub fn member(&self, key: &str) -> Option<&Node> {
+        match &self.kind {
+            Kind::Obj(items) => items.iter().find(|m| m.key == key).map(|m| &m.value),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Leaf(Json::Str(s)) => Some(s),
+            _ => None,
+        }
     }
 }
 
@@ -158,40 +209,53 @@ impl Parser<'_> {
         }
     }
 
-    fn word(&mut self, w: &str, v: Json) -> Result<Json, String> {
-        if self.s[self.i..].starts_with(w.as_bytes()) {
+    fn leaf(&mut self, start: usize, v: Json) -> Result<Node, String> {
+        Ok(Node { start, end: self.i, kind: Kind::Leaf(v) })
+    }
+
+    fn word(&mut self, w: &str, v: Json) -> Result<Node, String> {
+        let start = self.i;
+        if self.s[start..].starts_with(w.as_bytes()) {
             self.i += w.len();
-            Ok(v)
+            self.leaf(start, v)
         } else {
             Err(self.err("bad word"))
         }
     }
 
-    fn value(&mut self, depth: usize) -> Result<Json, String> {
+    fn value(&mut self, depth: usize) -> Result<Node, String> {
         if depth > MAX_DEPTH {
             return Err(self.err("nested too deep"));
         }
         self.ws();
-        match self.s.get(self.i) {
+        let start = self.i;
+        match self.s.get(start) {
             None => Err(self.err("input ends early")),
             Some(b'n') => self.word("null", Json::Null),
             Some(b't') => self.word("true", Json::Bool(true)),
             Some(b'f') => self.word("false", Json::Bool(false)),
-            Some(b'"') => self.string().map(Json::Str),
+            Some(b'"') => {
+                let s = self.string()?;
+                self.leaf(start, Json::Str(s))
+            }
             Some(b'[') => self.array(depth),
             Some(b'{') => self.object(depth),
-            Some(b'-' | b'0'..=b'9') => self.number(),
+            Some(b'-' | b'0'..=b'9') => {
+                let n = self.number()?;
+                self.leaf(start, n)
+            }
             Some(_) => Err(self.err("unexpected byte")),
         }
     }
 
-    fn array(&mut self, depth: usize) -> Result<Json, String> {
+    fn array(&mut self, depth: usize) -> Result<Node, String> {
+        let start = self.i;
         self.eat(b'[')?;
         let mut items = Vec::new();
         self.ws();
         if self.s.get(self.i) == Some(&b']') {
             self.i += 1;
-            return Ok(Json::Arr(items));
+            return Ok(Node { start, end: self.i, kind: Kind::Arr(items) });
         }
         loop {
             items.push(self.value(depth + 1)?);
@@ -200,33 +264,36 @@ impl Parser<'_> {
                 Some(b',') => self.i += 1,
                 Some(b']') => {
                     self.i += 1;
-                    return Ok(Json::Arr(items));
+                    return Ok(Node { start, end: self.i, kind: Kind::Arr(items) });
                 }
                 _ => return Err(self.err("expected ',' or ']'")),
             }
         }
     }
 
-    fn object(&mut self, depth: usize) -> Result<Json, String> {
+    fn object(&mut self, depth: usize) -> Result<Node, String> {
+        let start = self.i;
         self.eat(b'{')?;
         let mut items = Vec::new();
         self.ws();
         if self.s.get(self.i) == Some(&b'}') {
             self.i += 1;
-            return Ok(Json::Obj(items));
+            return Ok(Node { start, end: self.i, kind: Kind::Obj(items) });
         }
         loop {
             self.ws();
+            let key_start = self.i;
             let key = self.string()?;
             self.ws();
             self.eat(b':')?;
-            items.push((key, self.value(depth + 1)?));
+            let value = self.value(depth + 1)?;
+            items.push(Member { key, key_start, value });
             self.ws();
             match self.s.get(self.i) {
                 Some(b',') => self.i += 1,
                 Some(b'}') => {
                     self.i += 1;
-                    return Ok(Json::Obj(items));
+                    return Ok(Node { start, end: self.i, kind: Kind::Obj(items) });
                 }
                 _ => return Err(self.err("expected ',' or '}'")),
             }
@@ -469,5 +536,20 @@ mod tests {
             ("b".into(), Json::Bool(false)),
         ]);
         assert_eq!(Json::parse(&v.to_string()).unwrap(), v);
+    }
+
+    #[test]
+    fn nodes_know_their_byte_spans() {
+        let text = "{ \"a\": [1, 2.50,  {\"b\":null}], \"c\" : \"x\" }";
+        let root = Node::parse(text).unwrap();
+        assert_eq!((root.start, root.end), (0, text.len()));
+        let a = root.member("a").unwrap();
+        assert_eq!(&text[a.start..a.end], "[1, 2.50,  {\"b\":null}]");
+        let Kind::Arr(items) = &a.kind else { panic!() };
+        assert_eq!(&text[items[1].start..items[1].end], "2.50");
+        let Kind::Obj(members) = &root.kind else { panic!() };
+        assert_eq!(&text[members[1].key_start..members[1].key_start + 3], "\"c\"");
+        assert_eq!(root.member("c").unwrap().as_str(), Some("x"));
+        assert_eq!(root.clone().into_json(), Json::parse(text).unwrap());
     }
 }
