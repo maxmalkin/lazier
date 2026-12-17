@@ -1,4 +1,5 @@
 use super::detail::base_commits_touching;
+use super::exec::read_capped;
 use super::tests::{Fix, commit_in, git_in, write_in};
 use super::types::*;
 use super::view_tests::boot;
@@ -61,6 +62,18 @@ fn a_huge_diff_is_cut() {
     assert!(view.pump(&rx, 30, |v| !v.diffs.is_empty()));
     let text = &view.diffs[0].vs_base;
     assert!(text.len() < 1_100_000 && text.ends_with("the rest is cut\n"));
+}
+
+#[test]
+fn a_diff_of_a_very_large_file_is_read_up_to_the_limit_only() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    write_in(&feat, "big.txt", &"line of text\n".repeat(3_000_000));
+    let args = ["diff", "--no-index", "--", "/dev/null", "big.txt"];
+    let (bytes, cut) = read_capped(&feat, &args, 1 << 20).unwrap();
+    assert!(cut && bytes.len() == 1 << 20);
+    let (small, cut) = read_capped(&feat, &args, 1 << 30).unwrap();
+    assert!(!cut && small.len() > 39_000_000);
 }
 
 #[test]

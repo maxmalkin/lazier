@@ -25,6 +25,23 @@ pub fn read_git(dir: &Path, args: &[&str]) -> Option<Output> {
     base(dir, args).env("GIT_OPTIONAL_LOCKS", "0").output().ok()
 }
 
+pub fn read_capped(dir: &Path, args: &[&str], max: usize) -> Option<(Vec<u8>, bool)> {
+    let mut cmd = base(dir, args);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let mut pipe = child.stdout.take()?;
+    let mut buf = Vec::new();
+    let _ = pipe.by_ref().take(max as u64 + 1).read_to_end(&mut buf);
+    let cut = buf.len() > max;
+    buf.truncate(max);
+    if cut {
+        let _ = child.kill();
+    }
+    drop(pipe);
+    let _ = child.wait();
+    Some((buf, cut))
+}
+
 pub fn read_text(dir: &Path, args: &[&str]) -> Option<String> {
     let out = read_git(dir, args)?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())

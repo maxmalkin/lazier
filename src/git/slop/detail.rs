@@ -1,30 +1,22 @@
 use std::path::Path;
 
 use super::engine::Shared;
-use super::exec::read_git;
+use super::exec::{read_capped, read_git};
 use super::rules::short;
 use super::types::*;
 use crate::git::read;
 
 const TEXT_LIMIT: usize = 1 << 20;
 
-fn cut(mut text: String) -> String {
-    if text.len() > TEXT_LIMIT {
-        let mut end = TEXT_LIMIT;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text.push_str("\n... the rest is cut\n");
-    }
-    text
-}
-
 fn diff_text(wt: &Path, args: &[&str]) -> String {
     let mut all = vec!["diff", "--no-color", "--no-ext-diff"];
     all.extend(args);
-    let out = read_git(wt, &all);
-    out.map(|o| cut(String::from_utf8_lossy(&o.stdout).into_owned())).unwrap_or_default()
+    let Some((bytes, cut)) = read_capped(wt, &all, TEXT_LIMIT) else { return String::new() };
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if cut {
+        text.push_str("\n... the rest is cut\n");
+    }
+    text
 }
 
 fn untracked_diff(wt: &Path, path: &str) -> String {
