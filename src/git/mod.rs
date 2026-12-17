@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::event::{Msg, Out};
 
@@ -34,6 +34,13 @@ impl FileEntry {
     }
     pub fn conflicted(&self) -> bool {
         self.work == 'U' || self.index == 'U'
+    }
+    pub fn diff_target(&self) -> DiffTarget {
+        DiffTarget::WorktreeFile {
+            path: self.path.clone(),
+            untracked: self.work == '?',
+            staged: self.staged() || self.conflicted(),
+        }
     }
 }
 
@@ -130,8 +137,6 @@ pub enum Req {
         patch: String,
         reverse: bool,
     },
-    /// Read the sync state against the upstream branch.
-    Sync,
     /// Read the full message of a commit, for the reword window.
     ReadMessage {
         id: String,
@@ -182,6 +187,7 @@ pub enum DiffTarget {
     WorktreeFile {
         path: String,
         untracked: bool,
+        staged: bool,
     },
     Commit(String),
     /// A stash entry, by its position in the list.
@@ -263,6 +269,7 @@ pub enum Resp {
 pub struct Git {
     tx: Sender<Req>,
     log_tx: Sender<LogReq>,
+    diff_tx: Sender<(u64, DiffTarget)>,
     pub root: PathBuf,
     pub git_dir: PathBuf,
     alive: Arc<AtomicBool>,
@@ -311,6 +318,9 @@ impl Git {
             Req::LogFilter(text) => {
                 let _ = self.log_tx.send(LogReq::Filter(text));
             }
+            Req::Diff { seq, target } => {
+                let _ = self.diff_tx.send((seq, target));
+            }
             _ => {
                 let _ = self.tx.send(req);
             }
@@ -339,6 +349,9 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
     let out = Out::new(event_tx.clone(), alive.clone());
     let (repo, ev, log_root) = (shared.clone(), out.clone(), root.clone());
     std::thread::spawn(move || read::log_thread(repo, log_root, log_rx, ev));
+    let (diff_tx, diff_rx) = channel();
+    let (diff_root, ev) = (root.clone(), out.clone());
+    std::thread::spawn(move || diff_thread(&diff_root, &diff_rx, &ev));
     spawn_auto_fetch(root.clone(), out.clone());
     let watchers = [
         watch::spawn(git_dir.clone(), out.clone()),
@@ -372,15 +385,15 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                 // A scan of a few paths is quick, thus it runs here rather
                 // than on a thread of its own.
                 Req::StatusPaths(paths) => read::status_paths(&repo, &paths),
-                Req::Branches => Some(Resp::Branches {
-                    current: read::head_name(&repo),
-                    entries: branches(&worker_root),
-                }),
-                Req::Stashes => read::stashes(&repo),
-                Req::Diff { seq, target } => {
-                    let (text, staged) = display_diff(&worker_root, &target);
-                    Some(Resp::Diff { seq, text, staged })
+                Req::Branches => {
+                    let (entries, upstream) = branches(&worker_root);
+                    let current = entries.first().filter(|b| b.current);
+                    let sync = sync_state(&worker_root, current, upstream);
+                    let current = read::head_name(&repo);
+                    let _ = out.send(Msg::Git(Resp::Branches { current, entries }));
+                    Some(sync)
                 }
+                Req::Stashes => read::stashes(&repo),
                 // A network command can take seconds. Give it its own
                 // thread, thus the other reads do not wait for it.
                 Req::Write(args) if is_network(&args) => {
@@ -401,7 +414,6 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                 Req::ApplyPatch { patch, reverse } => {
                     Some(apply_patch(&worker_root, &patch, reverse))
                 }
-                Req::Sync => Some(sync_state(&worker_root)),
                 Req::Worktrees => Some(Resp::Worktrees(worktrees(&worker_root))),
                 Req::Reflog => Some(Resp::Reflog(reflog(&worker_root))),
                 Req::Tags => read::tags(&repo),
@@ -479,11 +491,8 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                     })
                 }
                 Req::ReadMessage { id, index } => {
-                    let out = Command::new("git")
-                        .arg("-C")
-                        .arg(&worker_root)
-                        .args(["log", "-1", "--format=%B", &id])
-                        .output();
+                    let out =
+                        read_cmd(&worker_root).args(["log", "-1", "--format=%B", &id]).output();
                     let text = out
                         .ok()
                         .filter(|o| o.status.success())
@@ -491,7 +500,8 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
                         .unwrap_or_default();
                     Some(Resp::Message { text, index })
                 }
-                Req::LogChunk { .. }
+                Req::Diff { .. }
+                | Req::LogChunk { .. }
                 | Req::LogRefresh { .. }
                 | Req::LogFilter(_)
                 | Req::LogFirstParent(_) => None,
@@ -506,7 +516,7 @@ pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
         }
     });
 
-    Ok(Git { tx, log_tx, root, git_dir, alive, watchers })
+    Ok(Git { tx, log_tx, diff_tx, root, git_dir, alive, watchers })
 }
 
 /// How long to wait between one quiet fetch and the next. LAZIER_FETCH_SECS
@@ -526,13 +536,8 @@ fn spawn_auto_fetch(root: PathBuf, ev: Out) {
     let Some(every) = fetch_every() else { return };
     std::thread::spawn(move || {
         // A repository with no remote has nothing to fetch.
-        let has_remote = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .arg("remote")
-            .output()
-            .map(|o| !o.stdout.is_empty())
-            .unwrap_or(false);
+        let has_remote =
+            read_cmd(&root).arg("remote").output().map(|o| !o.stdout.is_empty()).unwrap_or(false);
         if !has_remote {
             return;
         }
@@ -562,7 +567,9 @@ fn spawn_auto_fetch(root: PathBuf, ev: Out) {
                 continue;
             }
             // The counts come from the refs, thus they are right now.
-            if ev.send(Msg::Git(sync_state(&root))).is_err() {
+            let (list, upstream) = branches(&root);
+            let current = list.first().filter(|b| b.current);
+            if ev.send(Msg::Git(sync_state(&root, current, upstream))).is_err() {
                 return;
             }
         }
@@ -587,10 +594,8 @@ const EXE_SUFFIXES: &[&str] = &[""];
 /// GIT_EDITOR, then core.editor, then VISUAL, then EDITOR. Ask git, thus
 /// one setting controls this program and your other git commands. Git can
 /// still name an editor that is not here, thus make sure of it first.
-pub fn editor(root: &PathBuf) -> String {
-    let named = Command::new("git")
-        .arg("-C")
-        .arg(root)
+pub fn editor(root: &Path) -> String {
+    let named = read_cmd(root)
         .args(["var", "GIT_EDITOR"])
         .output()
         .ok()
@@ -716,18 +721,17 @@ fn apply_patch(root: &PathBuf, patch: &str, reverse: bool) -> Resp {
 
 /// List the local branches, the newest commit first. One call gives the
 /// order, the current branch, and the distance to each upstream branch.
-fn branches(root: &PathBuf) -> Vec<BranchEntry> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
+fn branches(root: &Path) -> (Vec<BranchEntry>, Option<String>) {
+    let out = read_cmd(root)
         .args([
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname:short)\t%(HEAD)\t%(upstream:track)\t%(committerdate:relative)\t%(refname)",
+            "--format=%(refname:short)\t%(HEAD)\t%(upstream:track)\t%(committerdate:relative)\t%(refname)\t%(upstream:short)",
             "refs/heads/",
         ])
         .output();
-    let Ok(out) = out else { return Vec::new() };
+    let Ok(out) = out else { return (Vec::new(), None) };
+    let mut upstream = None;
     let mut list: Vec<BranchEntry> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -736,7 +740,7 @@ fn branches(root: &PathBuf) -> Vec<BranchEntry> {
             let current = parts.next() == Some("*");
             // The track field looks like "[ahead 2, behind 1]" or "[gone]".
             let track = parts.next().unwrap_or("");
-            Some(BranchEntry {
+            let entry = BranchEntry {
                 name,
                 current,
                 ahead: track_count(track, "ahead "),
@@ -744,7 +748,11 @@ fn branches(root: &PathBuf) -> Vec<BranchEntry> {
                 gone: track.contains("gone"),
                 age: short_age(parts.next().unwrap_or("")),
                 remote: parts.next().unwrap_or("").starts_with("refs/remotes/"),
-            })
+            };
+            if entry.current && !entry.gone {
+                upstream = parts.next().filter(|u| !u.is_empty()).map(str::to_string);
+            }
+            Some(entry)
         })
         .collect();
     // The branch you are on goes first. The others keep the recency order.
@@ -752,17 +760,13 @@ fn branches(root: &PathBuf) -> Vec<BranchEntry> {
         let current = list.remove(i);
         list.insert(0, current);
     }
-    list
+    (list, upstream)
 }
 
 /// Who last changed each line of a file. The porcelain form is stable,
 /// thus it is safer to read than the plain one.
-fn blame(root: &PathBuf, path: &str) -> Vec<BlameLine> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["blame", "--line-porcelain", "-w", "--", path])
-        .output();
+fn blame(root: &Path, path: &str) -> Vec<BlameLine> {
+    let out = read_cmd(root).args(["blame", "--line-porcelain", "-w", "--", path]).output();
     let Ok(out) = out else { return Vec::new() };
     if !out.status.success() {
         return Vec::new();
@@ -805,8 +809,8 @@ fn ymd(secs: u32) -> String {
 }
 
 /// The submodules and their state.
-fn submodules(root: &PathBuf) -> Vec<SubmoduleEntry> {
-    let out = Command::new("git").arg("-C").arg(root).args(["submodule", "status"]).output();
+fn submodules(root: &Path) -> Vec<SubmoduleEntry> {
+    let out = read_cmd(root).args(["submodule", "status"]).output();
     let Ok(out) = out else { return Vec::new() };
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -862,12 +866,8 @@ pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), String> {
 }
 
 /// The recent positions of HEAD. It is the way back from a mistake.
-fn reflog(root: &PathBuf) -> Vec<ReflogEntry> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["reflog", "-n", "60", "--format=%h%x09%gd%x09%gs"])
-        .output();
+fn reflog(root: &Path) -> Vec<ReflogEntry> {
+    let out = read_cmd(root).args(["reflog", "-n", "60", "--format=%h%x09%gd%x09%gs"]).output();
     let Ok(out) = out else { return Vec::new() };
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -884,13 +884,12 @@ fn reflog(root: &PathBuf) -> Vec<ReflogEntry> {
 
 /// List the worktrees. The output has one block for each worktree. A block
 /// has a "worktree" line and often a "branch" line.
-fn worktrees(root: &PathBuf) -> Vec<WorktreeEntry> {
-    let out =
-        Command::new("git").arg("-C").arg(root).args(["worktree", "list", "--porcelain"]).output();
+fn worktrees(root: &Path) -> Vec<WorktreeEntry> {
+    let out = read_cmd(root).args(["worktree", "list", "--porcelain"]).output();
     let Ok(out) = out else { return Vec::new() };
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     // Compare real paths. A symbolic link makes two names for one directory.
-    let here = root.canonicalize().unwrap_or_else(|_| root.clone());
+    let here = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut list = Vec::new();
     for block in text.split("\n\n") {
         let mut path = String::new();
@@ -953,37 +952,76 @@ fn track_count(track: &str, word: &str) -> u32 {
 
 // Read ahead/behind counts and the set of commits that are not on the
 // upstream branch. No upstream gives zero counts and an empty set.
-fn sync_state(root: &PathBuf) -> Resp {
-    let run = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+fn sync_state(root: &Path, current: Option<&BranchEntry>, upstream: Option<String>) -> Resp {
+    let Some((branch, upstream)) = current.zip(upstream) else {
+        return Resp::Sync { ahead: 0, behind: 0, unpushed: Default::default(), upstream: None };
     };
-    let (mut behind, mut ahead) = (0, 0);
-    if let Some(out) = run(&["rev-list", "--left-right", "--count", "@{upstream}...HEAD"])
-        && let Some((b, a)) = out.trim().split_once('\t')
-    {
-        behind = b.parse().unwrap_or(0);
-        ahead = a.parse().unwrap_or(0);
-    }
-    let unpushed = run(&["rev-list", "--abbrev-commit", "--abbrev=7", "@{upstream}..HEAD"])
-        .map(|out| out.lines().map(|l| l.chars().take(7).collect()).collect())
+    let unpushed = (branch.ahead > 0)
+        .then(|| {
+            let args = ["rev-list", "--abbrev-commit", "--abbrev=7", "@{upstream}..HEAD"];
+            read_cmd(root).args(args).output().ok()
+        })
+        .flatten()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            let out = String::from_utf8_lossy(&o.stdout);
+            out.lines().map(|l| l.chars().take(7).collect()).collect()
+        })
         .unwrap_or_default();
-    let upstream = run(&["rev-parse", "--abbrev-ref", "@{upstream}"])
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    Resp::Sync { ahead, behind, unpushed, upstream }
+    Resp::Sync { ahead: branch.ahead, behind: branch.behind, unpushed, upstream: Some(upstream) }
 }
 
-fn display_diff(root: &PathBuf, target: &DiffTarget) -> (String, String) {
+#[cfg(any(target_os = "macos", test))]
+fn real_git(path: &std::ffi::OsStr, wrapper: &Path, developer: &Path) -> Option<PathBuf> {
+    let first = std::env::split_paths(path).map(|d| d.join("git")).find(|p| p.is_file())?;
+    let real = developer.join("usr/bin/git");
+    (first == wrapper && real.is_file()).then_some(real)
+}
+
+#[cfg(target_os = "macos")]
+fn behind_wrapper() -> Option<PathBuf> {
+    let developer = std::env::var_os("DEVELOPER_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::fs::read_link("/var/db/xcode_select_link").ok())
+        .unwrap_or_else(|| "/Library/Developer/CommandLineTools".into());
+    real_git(&std::env::var_os("PATH")?, Path::new("/usr/bin/git"), &developer)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn behind_wrapper() -> Option<PathBuf> {
+    None
+}
+
+fn read_program() -> &'static Path {
+    static GIT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    GIT.get_or_init(|| behind_wrapper().unwrap_or_else(|| "git".into()))
+}
+
+pub(crate) fn read_cmd(root: &Path) -> Command {
+    let mut cmd = Command::new(read_program());
+    cmd.args(["-c", "diff.autoRefreshIndex=false", "-C"]).arg(root);
+    cmd
+}
+
+fn diff_thread(root: &Path, rx: &Receiver<(u64, DiffTarget)>, ev: &Out) {
+    while let Ok(first) = rx.recv() {
+        let (seq, target) = rx.try_iter().last().unwrap_or(first);
+        let (text, staged) = display_diff(root, &target);
+        if ev.send(Msg::Git(Resp::Diff { seq, text, staged })).is_err() {
+            return;
+        }
+    }
+}
+
+fn header_only(out: &[u8]) -> bool {
+    out.starts_with(b"diff --git ") && out.iter().filter(|b| **b == b'\n').count() == 1
+}
+
+fn display_diff(root: &Path, target: &DiffTarget) -> (String, String) {
     // `diff --no-index` reports a difference with exit code one, thus the
     // output counts whenever there is any.
-    let run = |args: &[&str]| match Command::new("git").arg("-C").arg(root).args(args).output() {
+    let run = |args: &[&str]| match read_cmd(root).args(args).output() {
+        Ok(out) if header_only(&out.stdout) => String::new(),
         Ok(out) if out.status.success() || !out.stdout.is_empty() => {
             String::from_utf8_lossy(&out.stdout).into_owned()
         }
@@ -993,13 +1031,14 @@ fn display_diff(root: &PathBuf, target: &DiffTarget) -> (String, String) {
     match target {
         // A file that git does not track has nothing to compare against,
         // thus compare it with an empty file. Every line is then an add.
-        DiffTarget::WorktreeFile { path, untracked: true } => {
+        DiffTarget::WorktreeFile { path, untracked: true, .. } => {
             (run(&["diff", "--no-index", "--", "/dev/null", path]), String::new())
         }
         // The work-tree diff is index-to-worktree. The hunk view applies
         // these hunks with `apply --cached`, thus the base is the index.
-        DiffTarget::WorktreeFile { path, .. } => {
-            (run(&["diff", "--", path]), run(&["diff", "--cached", "--", path]))
+        DiffTarget::WorktreeFile { path, staged, .. } => {
+            let index = staged.then(|| run(&["diff", "--cached", "--", path]));
+            (run(&["diff", "--", path]), index.unwrap_or_default())
         }
         DiffTarget::Commit(id) => (run(&["show", "--stat", "--patch", id]), String::new()),
         DiffTarget::Range { from, to } => {

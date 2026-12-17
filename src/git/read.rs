@@ -143,9 +143,7 @@ pub fn stashes(repo: &gix::Repository) -> Option<Resp> {
 /// Find the commits whose message holds the text. Git searches the whole
 /// history, thus this finds more than the part that is in memory.
 fn search(root: &std::path::Path, text: &str) -> Vec<CommitEntry> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let out = super::read_cmd(root)
         .args([
             "log",
             "-n",

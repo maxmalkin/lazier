@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{Resp, read, spawn};
+use super::{DiffTarget, Req, Resp, branches, display_diff, read, slop, spawn, sync_state};
 use crate::event::Msg;
 
 /// A repository in a temporary directory. It goes away when the test ends,
@@ -322,4 +322,137 @@ fn a_verbatim_windows_path_loses_its_prefix() {
     assert_eq!(plain(r"\\?\Volume{1}\repo"), r"\\?\Volume{1}\repo");
     assert_eq!(plain(r"C:\Users\x"), r"C:\Users\x");
     assert_eq!(plain("/tmp/x"), "/tmp/x");
+}
+
+fn touch(path: &std::path::Path) {
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let file = std::fs::File::options().write(true).open(path).expect("open the file");
+    file.set_modified(later).expect("set the time");
+}
+
+#[test]
+fn a_diff_never_writes_the_index() {
+    let repo = Repo::new();
+    touch(&repo.dir.join("start.txt"));
+    let index = repo.dir.join(".git").join("index");
+    let before = std::fs::read(&index).expect("read the index");
+    let target =
+        DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false, staged: true };
+    let (text, staged) = display_diff(&repo.dir, &target);
+    assert_eq!((text.as_str(), staged.as_str()), ("", ""));
+    slop::exec::read_text(&repo.dir, &["diff", "HEAD", "--", "start.txt"]);
+    assert_eq!(before, std::fs::read(&index).expect("read the index again"));
+}
+
+fn diffs_until(rx: &std::sync::mpsc::Receiver<Msg>, last: u64) -> Vec<u64> {
+    let mut seen = Vec::new();
+    while seen.last() != Some(&last) {
+        match rx.recv_timeout(std::time::Duration::from_secs(20)).expect("a diff arrives") {
+            Msg::Git(Resp::Diff { seq, .. }) => seen.push(seq),
+            Msg::Git(Resp::WriteDone { .. }) => panic!("the diff waited for the write"),
+            _ => {}
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_burst_of_diff_requests_reads_only_the_newest() {
+    let repo = Repo::new();
+    repo.write("start.txt", "second\n");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let git = spawn(tx, &repo.dir).expect("start the workers");
+    for seq in 1..=40 {
+        let target =
+            DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false, staged: true };
+        git.send(Req::Diff { seq, target });
+    }
+    let seen = diffs_until(&rx, 40);
+    assert!(seen.len() < 20, "{seen:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_diff_does_not_wait_for_a_slow_command() {
+    let repo = Repo::new();
+    repo.write("start.txt", "second\n");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let git = spawn(tx, &repo.dir).expect("start the workers");
+    let slow = ["-c", "alias.slow=!sleep 8", "slow"];
+    git.send(Req::Write(slow.iter().map(|s| s.to_string()).collect()));
+    let target =
+        DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false, staged: true };
+    git.send(Req::Diff { seq: 1, target });
+    diffs_until(&rx, 1);
+}
+
+#[test]
+fn a_file_shows_both_diffs_only_when_it_has_staged_changes() {
+    let repo = Repo::new();
+    let diffs = || {
+        let Some(Resp::Status(files)) = read::status(&repo.open()) else { panic!("no status") };
+        display_diff(&repo.dir, &files[0].diff_target())
+    };
+    repo.write("start.txt", "second\n");
+    let (work, staged) = diffs();
+    assert!(work.contains("+second") && staged.is_empty());
+    repo.git(&["add", "start.txt"]);
+    let (work, staged) = diffs();
+    assert!(work.is_empty() && staged.contains("+second"));
+    repo.write("start.txt", "third\n");
+    let (work, staged) = diffs();
+    assert!(work.contains("+third") && staged.contains("+second"));
+}
+
+#[test]
+fn the_sync_state_agrees_with_git() {
+    let repo = Repo::new();
+    let sync = || {
+        let (list, upstream) = branches(&repo.dir);
+        match sync_state(&repo.dir, list.first().filter(|b| b.current), upstream) {
+            Resp::Sync { ahead, behind, unpushed, upstream } => {
+                (ahead, behind, unpushed.len(), upstream)
+            }
+            _ => panic!("not a sync state"),
+        }
+    };
+    assert_eq!(sync(), (0, 0, 0, None), "no upstream");
+    repo.git(&["branch", "up"]);
+    repo.git(&["branch", "--quiet", "-u", "up"]);
+    assert_eq!(sync(), (0, 0, 0, Some("up".into())), "level with the upstream");
+    for name in ["a", "b"] {
+        repo.write(name, name);
+        repo.git(&["add", name]);
+        repo.commit(name);
+    }
+    assert_eq!(sync(), (2, 0, 2, Some("up".into())), "two commits to push");
+    let tip = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["reset", "--quiet", "--hard", "HEAD~2"]);
+    repo.git(&["branch", "-f", "up", &tip]);
+    assert_eq!(sync(), (0, 2, 0, Some("up".into())), "two commits to pull");
+    repo.git(&["checkout", "--quiet", "--detach"]);
+    assert_eq!(sync(), (0, 0, 0, None), "a detached HEAD");
+    repo.git(&["checkout", "--quiet", "-"]);
+    repo.git(&["branch", "-D", "up"]);
+    assert_eq!(sync(), (0, 0, 0, None), "the upstream is gone");
+}
+
+#[test]
+fn the_real_git_is_used_only_when_the_wrapper_is_first() {
+    let dir = Repo::new();
+    let make = |name: &str| {
+        let bin = dir.dir.join(name);
+        std::fs::create_dir_all(&bin).expect("make the directory");
+        std::fs::write(bin.join("git"), "").expect("make the file");
+        bin
+    };
+    let (wrapper, brew, real) = (make("wrapper"), make("brew"), make("dev/usr/bin"));
+    let find = |dirs: &[&PathBuf], developer: &str| {
+        let path = std::env::join_paths(dirs).expect("join the paths");
+        super::real_git(&path, &wrapper.join("git"), &dir.dir.join(developer))
+    };
+    assert_eq!(find(&[&wrapper, &brew], "dev"), Some(real.join("git")));
+    assert_eq!(find(&[&brew, &wrapper], "dev"), None, "your own git comes first");
+    assert_eq!(find(&[&wrapper], "none"), None, "no real git there");
+    assert_eq!(find(&[], "dev"), None, "no git in the path");
 }

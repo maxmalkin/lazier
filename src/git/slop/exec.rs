@@ -16,18 +16,29 @@ pub struct Ran {
 
 fn base(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
-    cmd.arg("--literal-pathspecs").arg("-C").arg(dir).args(args);
+    cmd.arg("-C").arg(dir);
+    quiet(cmd, args)
+}
+
+fn quiet(mut cmd: Command, args: &[&str]) -> Command {
+    cmd.arg("--literal-pathspecs").args(args);
     cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
     cmd
 }
 
+fn read_base(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = quiet(crate::git::read_cmd(dir), args);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    cmd
+}
+
 pub fn read_git(dir: &Path, args: &[&str]) -> Option<Output> {
-    base(dir, args).env("GIT_OPTIONAL_LOCKS", "0").output().ok()
+    read_base(dir, args).output().ok()
 }
 
 pub fn read_capped(dir: &Path, args: &[&str], max: usize) -> Option<(Vec<u8>, bool)> {
-    let mut cmd = base(dir, args);
-    cmd.env("GIT_OPTIONAL_LOCKS", "0").stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut cmd = read_base(dir, args);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = cmd.spawn().ok()?;
     let mut pipe = child.stdout.take()?;
     let mut buf = Vec::new();
