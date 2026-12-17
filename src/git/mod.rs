@@ -5,6 +5,7 @@ pub mod graph;
 pub mod patch;
 mod read;
 pub mod rebase;
+pub mod slop;
 #[cfg(test)]
 mod tests;
 pub mod watch;
