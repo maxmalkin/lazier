@@ -1,5 +1,6 @@
-use super::model::{Model, Out, Overlay, Row, Screen, Then};
+use super::model::{HookState, HookStatus, Model, Out, Overlay, Row, Screen, Then};
 use crate::git::slop::{Request, RowId, valid_name};
+use crate::install::Outcome;
 
 impl Model {
     pub fn confirm_land(&mut self, id: RowId) {
@@ -106,6 +107,46 @@ impl Model {
         self.lower = 5;
         self.scroll = [0; 8];
         self.agents_cur = self.cursor();
+        self.refresh_hooks();
+    }
+
+    pub fn refresh_hooks(&mut self) {
+        let mut out = Vec::new();
+        for agent in crate::agent::AGENTS {
+            let path = (self.env.settings)(agent);
+            let state = match &path {
+                None => HookState::NoPath,
+                Some(p) => {
+                    match crate::install::missing_events(agent, p, &(self.env.command)(agent)) {
+                        Ok(v) if v.is_empty() => HookState::Installed,
+                        Ok(v) => HookState::Missing(v.len()),
+                        Err(e) => HookState::Unknown(e),
+                    }
+                }
+            };
+            out.push(HookStatus { agent, path, state });
+        }
+        self.hooks = out;
+        self.hooks_cur = self.hooks_cur.min(self.hooks.len().saturating_sub(1));
+    }
+
+    pub fn install_hook(&mut self) {
+        let Some(h) = self.hooks.get(self.hooks_cur).cloned() else { return };
+        let Some(path) = h.path else {
+            return self.say(false, format!("no settings file is known for {}", h.agent));
+        };
+        let command = (self.env.command)(h.agent);
+        match crate::install::install(h.agent, &path, &command) {
+            Ok(Outcome::Added { events, .. }) => self.say(
+                true,
+                format!("{}: added {} hooks to {}", h.agent, events.len(), path.display()),
+            ),
+            Ok(Outcome::Already { .. }) => {
+                self.say(true, format!("{}: the hooks are in place", h.agent))
+            }
+            Err(e) => self.say(false, format!("{}: {e}", h.agent)),
+        }
+        self.refresh_hooks();
     }
 
     pub fn full_lazier(&mut self, id: RowId) {

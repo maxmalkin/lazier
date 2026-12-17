@@ -24,6 +24,22 @@ pub fn env(in_tmux: bool) -> Env {
     }
 }
 
+pub fn env_in(dir: &std::path::Path) -> Env {
+    let dir = dir.to_path_buf();
+    Env {
+        settings: Box::new(move |a| Some(dir.join(format!("{a}.json")))),
+        command: Box::new(|a| format!("/opt/bin/lazier hook {a}")),
+        in_tmux: false,
+    }
+}
+
+pub fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("lazier-slop-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 pub fn meta(id: RowId, dir: &str, branch: &str, main: bool) -> RowMeta {
     RowMeta {
         id,

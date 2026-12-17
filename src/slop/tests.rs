@@ -2,7 +2,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::agent_log::Kind;
 use super::fixture::*;
-use super::model::{Model, Overlay, Screen};
+use super::model::{HookState, Model, Overlay, Screen};
 use crate::event::Msg;
 
 fn snap(name: &str, m: &mut Model, w: u16, h: u16) {
@@ -555,4 +555,90 @@ fn y_copies_and_s_sends_the_brief() {
                 .starts_with("Req(TmuxSend { pane: \"%4\", text: \"Rebase the branch slop-board")),
         "{got:?}"
     );
+}
+
+fn open_agents(m: &mut Model, w: u16, h: u16) {
+    key(m, 'a');
+    m.area = ratatui::layout::Rect::new(0, 0, w, h);
+    settle(m);
+}
+
+fn with_hooks(name: &str) -> Model {
+    let dir = temp_dir(name);
+    let mut m = sample();
+    m.env = env_in(&dir);
+    m
+}
+
+#[test]
+fn agents_160x45() {
+    let mut m = with_hooks("snap-wide");
+    open_agents(&mut m, 160, 45);
+    for h in &mut m.hooks {
+        h.path = h
+            .path
+            .as_ref()
+            .map(|_| std::path::PathBuf::from(format!("/home/max/.{}/settings.json", h.agent)));
+    }
+    snap("lazier__slop__tests__agents_160x45", &mut m, 160, 45);
+}
+
+#[test]
+fn agents_80x24() {
+    let mut m = with_hooks("snap-small");
+    open_agents(&mut m, 80, 24);
+    for h in &mut m.hooks {
+        h.path = h
+            .path
+            .as_ref()
+            .map(|_| std::path::PathBuf::from(format!("/home/max/.{}/settings.json", h.agent)));
+    }
+    snap("lazier__slop__tests__agents_80x24", &mut m, 80, 24);
+}
+
+#[test]
+fn i_installs_the_hooks_of_the_picked_agent() {
+    let mut m = with_hooks("install");
+    open_agents(&mut m, 160, 45);
+    assert!(m.hooks.iter().all(|h| matches!(h.state, HookState::Missing(_))));
+    key(&mut m, 'j');
+    code(&mut m, KeyCode::Tab);
+    key(&mut m, 'j');
+    key(&mut m, 'i');
+    assert_eq!(m.hooks[1].state, HookState::Installed);
+    assert!(matches!(m.hooks[0].state, HookState::Missing(_)));
+    assert!(matches!(m.hooks[2].state, HookState::Missing(_)));
+    assert!(m.message.as_ref().is_some_and(|x| x.0 && x.1.starts_with("codex: added 7 hooks")));
+    key(&mut m, 'i');
+    assert!(m.message.as_ref().is_some_and(|x| x.0 && x.1.contains("in place")));
+}
+
+#[test]
+fn i_without_a_settings_path_says_so() {
+    let mut m = sample();
+    open_agents(&mut m, 160, 45);
+    assert_eq!(m.hooks[0].state, HookState::NoPath);
+    key(&mut m, 'i');
+    assert!(m.message.as_ref().is_some_and(|x| !x.0 && x.1.contains("no settings file")));
+}
+
+#[test]
+fn y_copies_the_claude_json_and_keys_move() {
+    let mut m = sample();
+    open_agents(&mut m, 160, 45);
+    m.out.clear();
+    key(&mut m, 'y');
+    let got = debug_out_peek(&m);
+    assert_eq!(got.len(), 1);
+    assert!(got[0].starts_with("Req(Copy(\"{\\n  \\\"hooks\\\""), "{}", got[0]);
+    key(&mut m, 'j');
+    assert_eq!(m.agents_cur, 1);
+    code(&mut m, KeyCode::Tab);
+    assert_eq!(m.focus, 5);
+    key(&mut m, 'j');
+    assert_eq!(m.hooks_cur, 1);
+    code(&mut m, KeyCode::Tab);
+    assert_eq!(m.focus, 1);
+    code(&mut m, KeyCode::Esc);
+    assert_eq!(m.screen, Screen::Board);
 }

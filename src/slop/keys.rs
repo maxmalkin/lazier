@@ -3,6 +3,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::layout;
 use super::model::{BriefUse, Model, Overlay, Screen};
 use super::view;
+use crate::git::slop::Request;
 
 fn step(code: KeyCode) -> Option<isize> {
     match code {
@@ -197,6 +198,51 @@ impl Model {
         } else {
             self.lower = old;
         }
+    }
+
+    pub fn agents_key(&mut self, code: KeyCode) {
+        if let Some(d) = step(code) {
+            return self.agents_step(d);
+        }
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => self.go_board(),
+            KeyCode::Tab => self.focus = if self.focus == 5 { 1 } else { 5 },
+            KeyCode::Char('i') => self.install_hook(),
+            KeyCode::Char('y') => self.copy_claude_json(),
+            KeyCode::Char(c @ ('1'..='6')) => self.agents_panel(c as u8 - b'0'),
+            _ => {}
+        }
+    }
+
+    fn agents_step(&mut self, d: isize) {
+        match self.focus {
+            1 => {
+                let last = self.rows.len().saturating_sub(1);
+                self.agents_cur = self.agents_cur.saturating_add_signed(d).min(last);
+            }
+            5 => {
+                let last = self.hooks.len().saturating_sub(1);
+                self.hooks_cur = self.hooks_cur.saturating_add_signed(d).min(last);
+            }
+            p => self.scroll_by(p, d),
+        }
+    }
+
+    fn agents_panel(&mut self, panel: u8) {
+        let old = self.lower;
+        if panel >= 2 {
+            self.lower = panel;
+        }
+        if layout::find(self, panel).is_some() {
+            self.focus = panel;
+        } else {
+            self.lower = old;
+        }
+    }
+
+    fn copy_claude_json(&mut self) {
+        self.push(Request::Copy(crate::install::claude_hooks_json()));
+        self.say(true, "the Claude hooks JSON is copied");
     }
 
     fn focus_panel(&mut self, panel: u8) {

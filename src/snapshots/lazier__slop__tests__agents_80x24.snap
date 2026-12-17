@@ -1,0 +1,28 @@
+---
+source: src/slop/tests.rs
+expression: t.backend()
+---
+" lazier · slop  › agents  how each worktree's agent tells lazier what it does   "
+"┌[1]─Worktrees─────────────────────────────────────────────────────────────────┃"
+"│worktree              agent    by      knows                                  ┃"
+"│slop-board            claude   hook    state, prompt, tools, approvals        ┃"
+"│merge-tree-check      claude   hook    state, prompt, tools, approvals        ┃"
+"│docs-slop             claude   hook    state, prompt, tools, approvals        ┃"
+"│watcher-ids           codex    report  the state and the last message         │"
+"│inotify-fallback      ?        seen    running or not, files it writes        │"
+"└────────────────────────────────────────────────────────────────────────1 of 7┘"
+"┌[5]─Hooks installed───────────────────────────────────────────────────────────┐"
+"│hooks in the agent settings (i installs)                                      │"
+"│claude  ✕ 10 hooks missing                                                    │"
+"│  /home/max/.claude/settings.json                                             │"
+"│codex   ✕ 7 hooks missing                                                     │"
+"│  /home/max/.codex/settings.json                                              │"
+"│gemini  ✕ 6 hooks missing                                                     │"
+"│  /home/max/.gemini/settings.json                                             │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"└────────────────────────────────────────────────────────────────────────1 of 3┘"
+"Move: j/k | Switch list: <tab> | Install hooks: i | Copy Claude JSON: y …       "
