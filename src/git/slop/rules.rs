@@ -58,9 +58,17 @@ fn shared_refusal(f: &Facts) -> Option<String> {
     None
 }
 
+fn recent_change(f: &Facts) -> Option<String> {
+    let secs = f.idle_secs.filter(|s| *s < RECENT_SECS)?;
+    Some(format!("a file changed {secs} s ago"))
+}
+
 pub fn refuse_land(f: &Facts) -> Option<String> {
     if f.has_branch && !f.is_base && f.ahead == 0 {
         return say("no commits to land");
+    }
+    if let Some(text) = recent_change(f) {
+        return Some(text);
     }
     if let Some(text) = shared_refusal(f) {
         return Some(text);
@@ -75,8 +83,8 @@ pub fn refuse_rebase(f: &Facts) -> Option<String> {
     if f.has_branch && !f.is_base && f.behind == 0 {
         return say("already up to date with the base");
     }
-    if let Some(secs) = f.idle_secs.filter(|s| *s < RECENT_SECS) {
-        return Some(format!("a file changed {secs} s ago"));
+    if let Some(text) = recent_change(f) {
+        return Some(text);
     }
     shared_refusal(f)
 }
@@ -250,6 +258,14 @@ mod tests {
     }
 
     #[test]
+    fn land_waits_while_a_file_changed_in_the_last_thirty_seconds() {
+        let f = Facts { idle_secs: Some(5), ..ready() };
+        assert_eq!(refuse_land(&f).as_deref(), Some("a file changed 5 s ago"));
+        assert_eq!(refuse_land(&Facts { idle_secs: Some(RECENT_SECS), ..ready() }), None);
+        assert_eq!(refuse_land(&Facts { idle_secs: None, ..ready() }), None);
+    }
+
+    #[test]
     fn land_refuses_a_busy_agent() {
         let f = Facts { busy: true, ..ready() };
         assert_eq!(refuse_land(&f).as_deref(), Some(BUSY));
@@ -288,7 +304,6 @@ mod tests {
     fn rebase_refuses_a_file_that_changed_a_moment_ago() {
         let f = Facts { idle_secs: Some(5), ..ready() };
         assert!(refuse_rebase(&f).unwrap().contains("5 s"));
-        assert_eq!(refuse_land(&f), None);
         assert_eq!(refuse_rebase(&Facts { idle_secs: Some(RECENT_SECS), ..ready() }), None);
     }
 
