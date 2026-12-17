@@ -21,9 +21,11 @@ pub fn hook_events(agent: &str) -> &'static [&'static str] {
             "SessionStart",
             "UserPromptSubmit",
             "PostToolUse",
+            "PostToolUseFailure",
             "PermissionRequest",
             "Notification",
             "Stop",
+            "StopFailure",
             "SubagentStop",
             "SessionEnd",
         ],
@@ -177,13 +179,24 @@ fn rotate_if_big(path: &Path) {
     }
 }
 
+fn open_for_append(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 pub fn append(git_dir: &Path, event: &Event) -> io::Result<()> {
     let path = event_path(git_dir);
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     rotate_if_big(&path);
-    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut file = open_for_append(&path)?;
     file.write_all(event.to_line().as_bytes())
 }
 
@@ -308,15 +321,20 @@ fn notification_waits(input: &Json) -> bool {
 }
 
 fn canonical_event<'a>(agent: &str, name: &'a str) -> &'a str {
-    if agent != "gemini" {
-        return name;
+    match (agent, name) {
+        (_, "PostToolUseFailure") => "PostToolUse",
+        ("gemini", "BeforeAgent") => "UserPromptSubmit",
+        ("gemini", "AfterAgent") => "Stop",
+        ("gemini", "AfterTool") => "PostToolUse",
+        _ => name,
     }
-    match name {
-        "BeforeAgent" => "UserPromptSubmit",
-        "AfterAgent" => "Stop",
-        "AfterTool" => "PostToolUse",
-        other => other,
-    }
+}
+
+fn failure_text(input: &Json) -> Option<String> {
+    let text = ["last_assistant_message", "error_details", "error"]
+        .into_iter()
+        .find_map(|k| some_cut(input.str_at(k), MSG_MAX));
+    text.or(Some("stopped on an error".to_string()))
 }
 
 fn stop_text(input: &Json) -> Option<String> {
@@ -358,6 +376,10 @@ pub fn hook_event(
         "Stop" => {
             ev.state = Some(State::Done);
             ev.msg = stop_text(input);
+        }
+        "StopFailure" => {
+            ev.state = Some(State::Error);
+            ev.msg = failure_text(input);
         }
         "SubagentStop" => {
             ev.sub = true;
@@ -954,5 +976,48 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].code, Some(127));
         assert_eq!(got[0].agent, "program-lazier");
+    }
+
+    #[test]
+    fn maps_failures() {
+        let extra = r#","error":"rate_limit","error_details":"429","last_assistant_message":"API Error: Rate limit reached\nmore""#;
+        let ev = map("StopFailure", extra).unwrap();
+        assert_eq!(ev.state, Some(State::Error));
+        assert_eq!(ev.msg.as_deref(), Some("API Error: Rate limit reached"));
+        let ev =
+            map("StopFailure", r#","error":"server_error","error_details":"overloaded""#).unwrap();
+        assert_eq!(ev.msg.as_deref(), Some("overloaded"));
+        assert_eq!(
+            map("StopFailure", r#","error":"unknown""#).unwrap().msg.as_deref(),
+            Some("unknown")
+        );
+        let ev = map("StopFailure", "").unwrap();
+        assert_eq!(
+            (ev.state, ev.msg.as_deref()),
+            (Some(State::Error), Some("stopped on an error"))
+        );
+        let tool = r#","tool_name":"Bash","tool_input":{"command":"npm test"},"error":"Exit code 1","is_interrupt":false"#;
+        let ev = map("PostToolUseFailure", tool).unwrap();
+        assert_eq!(ev.state, Some(State::Working));
+        assert_eq!(ev.tool.as_deref(), Some("Bash"));
+        assert_eq!(ev.msg.as_deref(), Some("npm test"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_event_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_root, git_dir) = fake_repo("private");
+        append(&git_dir, &Event::new(1, "a", "run")).unwrap();
+        let mode = fs::metadata(event_path(&git_dir)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let mut big = Event::new(1, "a", "run");
+        big.msg = Some("x".repeat(MSG_MAX));
+        while fs::metadata(event_path(&git_dir)).unwrap().len() <= ROTATE_BYTES {
+            append(&git_dir, &big).unwrap();
+        }
+        append(&git_dir, &big).unwrap();
+        let mode = fs::metadata(event_path(&git_dir)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }
