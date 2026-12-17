@@ -91,12 +91,12 @@ Slop mode is a full screen to watch many coding agents at once. Each agent
 works in its own git worktree. Run:
 
 ```sh
-lazier --mode slop
+lazier --slop
 ```
 
-`--mode base` is the normal view. It is the default. `--base <branch>` sets
-the branch that the worktrees land on. Without it, lazier uses the default
-branch of `origin`. If there is none, it uses `main`, then `master`.
+Without `--slop`, lazier opens the normal view. Slop mode lands worktrees on
+the default branch of `origin`. If there is none, it uses `main`, then
+`master`.
 
 The board lists every worktree. The ones that need you come first. For each
 one you see what it changed, its diff, and which files clash with another
