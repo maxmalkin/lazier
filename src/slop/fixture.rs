@@ -240,9 +240,9 @@ fn reply(m: &Model, r: Request) -> Option<SlopMsg> {
             };
             Some(SlopMsg::Diff(Box::new(reply)))
         }
-        Request::Conflict { id, path, seq } => {
+        Request::Conflict { seq, .. } => {
             let text = "## Install\n\n<<<<<<< main\nWith Rust 1.88 or later.\n=======\nWith Rust 1.85 or later.\n>>>>>>> docs-slop\n\n```sh\n";
-            Some(SlopMsg::Conflict { id, seq, path, text: Some(text.to_string()) })
+            Some(SlopMsg::Conflict { seq, text: Some(text.to_string()) })
         }
         Request::Brief(id) => Some(SlopMsg::Brief(Box::new(brief_of(m, id)))),
         _ => None,

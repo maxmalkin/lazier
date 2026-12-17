@@ -1,4 +1,3 @@
-#![allow(dead_code, unused_imports)]
 mod detail;
 #[cfg(test)]
 mod detail_tests;
