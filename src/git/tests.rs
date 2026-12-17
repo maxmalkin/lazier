@@ -336,7 +336,8 @@ fn a_diff_never_writes_the_index() {
     touch(&repo.dir.join("start.txt"));
     let index = repo.dir.join(".git").join("index");
     let before = std::fs::read(&index).expect("read the index");
-    let target = DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false };
+    let target =
+        DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false, staged: true };
     let (text, staged) = display_diff(&repo.dir, &target);
     assert_eq!((text.as_str(), staged.as_str()), ("", ""));
     slop::exec::read_text(&repo.dir, &["diff", "HEAD", "--", "start.txt"]);
@@ -362,7 +363,8 @@ fn a_burst_of_diff_requests_reads_only_the_newest() {
     let (tx, rx) = std::sync::mpsc::channel();
     let git = spawn(tx, &repo.dir).expect("start the workers");
     for seq in 1..=40 {
-        let target = DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false };
+        let target =
+            DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false, staged: true };
         git.send(Req::Diff { seq, target });
     }
     let seen = diffs_until(&rx, 40);
@@ -378,7 +380,26 @@ fn a_diff_does_not_wait_for_a_slow_command() {
     let git = spawn(tx, &repo.dir).expect("start the workers");
     let slow = ["-c", "alias.slow=!sleep 8", "slow"];
     git.send(Req::Write(slow.iter().map(|s| s.to_string()).collect()));
-    let target = DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false };
+    let target =
+        DiffTarget::WorktreeFile { path: "start.txt".into(), untracked: false, staged: true };
     git.send(Req::Diff { seq: 1, target });
     diffs_until(&rx, 1);
+}
+
+#[test]
+fn a_file_shows_both_diffs_only_when_it_has_staged_changes() {
+    let repo = Repo::new();
+    let diffs = || {
+        let Some(Resp::Status(files)) = read::status(&repo.open()) else { panic!("no status") };
+        display_diff(&repo.dir, &files[0].diff_target())
+    };
+    repo.write("start.txt", "second\n");
+    let (work, staged) = diffs();
+    assert!(work.contains("+second") && staged.is_empty());
+    repo.git(&["add", "start.txt"]);
+    let (work, staged) = diffs();
+    assert!(work.is_empty() && staged.contains("+second"));
+    repo.write("start.txt", "third\n");
+    let (work, staged) = diffs();
+    assert!(work.contains("+third") && staged.contains("+second"));
 }

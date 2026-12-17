@@ -35,6 +35,13 @@ impl FileEntry {
     pub fn conflicted(&self) -> bool {
         self.work == 'U' || self.index == 'U'
     }
+    pub fn diff_target(&self) -> DiffTarget {
+        DiffTarget::WorktreeFile {
+            path: self.path.clone(),
+            untracked: self.work == '?',
+            staged: self.staged() || self.conflicted(),
+        }
+    }
 }
 
 pub struct BranchEntry {
@@ -182,6 +189,7 @@ pub enum DiffTarget {
     WorktreeFile {
         path: String,
         untracked: bool,
+        staged: bool,
     },
     Commit(String),
     /// A stash entry, by its position in the list.
@@ -1018,13 +1026,14 @@ fn display_diff(root: &PathBuf, target: &DiffTarget) -> (String, String) {
     match target {
         // A file that git does not track has nothing to compare against,
         // thus compare it with an empty file. Every line is then an add.
-        DiffTarget::WorktreeFile { path, untracked: true } => {
+        DiffTarget::WorktreeFile { path, untracked: true, .. } => {
             (run(&["diff", "--no-index", "--", "/dev/null", path]), String::new())
         }
         // The work-tree diff is index-to-worktree. The hunk view applies
         // these hunks with `apply --cached`, thus the base is the index.
-        DiffTarget::WorktreeFile { path, .. } => {
-            (run(&["diff", "--", path]), run(&["diff", "--cached", "--", path]))
+        DiffTarget::WorktreeFile { path, staged, .. } => {
+            let index = staged.then(|| run(&["diff", "--cached", "--", path]));
+            (run(&["diff", "--", path]), index.unwrap_or_default())
         }
         DiffTarget::Commit(id) => (run(&["show", "--stat", "--patch", id]), String::new()),
         DiffTarget::Range { from, to } => {

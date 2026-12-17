@@ -1472,7 +1472,7 @@ impl App {
                 }
                 // The diff pane must already show this file. The diff text
                 // is index-to-worktree, thus the hunks fit `apply --cached`.
-                let want = DiffTarget::WorktreeFile { path: f.path.clone(), untracked: false };
+                let want = f.diff_target();
                 if self.diff_target.as_ref() != Some(&want) {
                     return;
                 }
@@ -2179,10 +2179,7 @@ impl App {
         }
 
         let target = match self.focus {
-            1 => self.selected_file().map(|f| DiffTarget::WorktreeFile {
-                path: f.path.clone(),
-                untracked: f.work == '?',
-            }),
+            1 => self.selected_file().map(FileEntry::diff_target),
             // With a commit marked, the pane shows what lies between them.
             3 => self.repo.commits.get(self.selected[3]).map(|c| match &self.repo.compare {
                 Some(from) if *from != c.id_str() => {
