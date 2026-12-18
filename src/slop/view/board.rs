@@ -4,8 +4,8 @@ use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 
 use super::common::{
-    Table, age, badge, badge_span, bold, dim, fg, lr, pad, rows_panel, text_panel, text_slices,
-    window,
+    AGENT, Table, age, ahead_behind, badge, badge_span, bold, count, dim, fg, lr, msg_color, pad,
+    rows_panel, soft, text_panel, text_slices, window,
 };
 use super::data::{self, Item, clash_line, clash_refs, glyph_color};
 use crate::git::slop::{FileChange, RowId};
@@ -52,13 +52,14 @@ pub fn stats(r: &Row, rowh: u16) -> Vec<Span<'static>> {
     let Some(s) = &r.summary else { return vec![dim("…")] };
     let mut v = Vec::new();
     if rowh > 1 {
-        v.push(Span::raw(data::file_noun(s.files.len())));
+        v.push(count(s.files.len() as u32, data::file_noun(s.files.len()), Color::White));
         v.push(Span::raw(" "));
     }
-    v.push(fg(format!("+{}", s.added), Color::Green));
+    v.push(count(s.added, format!("+{}", s.added), Color::Green));
     v.push(Span::raw(" "));
-    v.push(fg(format!("−{}", s.removed), Color::Red));
-    v.push(dim(format!(" ↑{} ↓{}", s.ahead, s.behind)));
+    v.push(count(s.removed, format!("−{}", s.removed), Color::Red));
+    v.push(Span::raw(" "));
+    v.extend(ahead_behind(s));
     v
 }
 
@@ -71,25 +72,32 @@ fn row_lines(m: &Model, r: &Row, w: usize, rowh: u16, marks: &Marks) -> Vec<Line
         tag = tag.black().on_cyan();
     }
     let name = bold(r.name(), Color::White);
+    let msg = fg(data::msg_of(r, m.now), msg_color(r, kind));
     if rowh == 1 {
-        let left = vec![badge_span(kind), tag, name, Span::raw("  "), dim(data::msg_of(r, m.now))];
-        let mut right = vec![dim(format!("{age_text:>4} "))];
+        let left = vec![badge_span(kind), tag, name, Span::raw("  "), msg];
+        let mut right = vec![soft(format!("{age_text:>4} "))];
         right.extend(stats(r, 1));
         right.push(Span::raw(" "));
-        right.push(fg(flag.to_string(), flag_color));
+        right.push(bold(flag, flag_color));
         return vec![lr(left, right, w)];
     }
-    let who =
-        format!("  {} · {}", if r.shows_agent() { r.agent_name() } else { "-".into() }, r.source());
-    let first = lr(vec![badge_span(kind), tag, name, dim(who)], vec![dim(age_text)], w);
-    let msg = Line::from(vec![Span::raw("  "), fg(data::msg_of(r, m.now), Color::Gray)]);
+    let mut first = vec![badge_span(kind), tag, name, Span::raw("  ")];
+    first.extend(who(r));
+    let first = lr(first, vec![soft(age_text)], w);
+    let msg = Line::from(vec![Span::raw("  "), msg]);
     let spark = spark_line(r, badge(kind).1, m.now, marks);
     let mut left = vec![Span::raw("  ")];
     left.extend(stats(r, 3));
     left.push(Span::raw("  "));
     left.extend(spark);
-    let third = lr(left, vec![fg(flag.to_string(), flag_color)], w);
+    let third = lr(left, vec![bold(flag, flag_color)], w);
     vec![first, msg, third]
+}
+
+pub fn who(r: &Row) -> Vec<Span<'static>> {
+    let agent = if r.shows_agent() { r.agent_name() } else { "-".into() };
+    let known = r.log.agent.is_some();
+    vec![if known { fg(agent, AGENT) } else { dim(agent) }, dim(format!(" · {}", r.source()))]
 }
 
 pub fn spark_line(r: &Row, color: Color, now: u64, marks: &Marks) -> Vec<Span<'static>> {
@@ -102,7 +110,7 @@ pub fn spark_line(r: &Row, color: Color, now: u64, marks: &Marks) -> Vec<Span<'s
 
 pub fn item_line(it: &Item, w: usize, now: u64, marks: &Marks) -> Line<'static> {
     let left = vec![
-        dim(format!("{:>4} ", age(marks, it.t, now))),
+        soft(format!("{:>4} ", age(marks, it.t, now))),
         fg(format!("{} ", it.glyph), glyph_color(it.glyph)),
         Span::raw(it.text.clone()),
     ];

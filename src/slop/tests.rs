@@ -1444,3 +1444,21 @@ fn the_after_panel_shows_only_where_it_fits_and_takes_no_focus() {
         assert!(!text.contains("After a branch lands"), "{w}x{h}");
     }
 }
+
+#[test]
+fn the_selected_row_keeps_the_state_and_mark_colors() {
+    use ratatui::style::Color;
+    let mut m = sample();
+    m.select_row(2);
+    key(&mut m, ' ');
+    let t = draw(&mut m, 160, 45);
+    let buf = t.backend().buffer();
+    let line: String = (0..160).map(|x| buf[(x, 2)].symbol()).collect();
+    let at = |word: &str| {
+        let x = line[..line.find(word).unwrap()].chars().count() as u16;
+        buf[(x, 2)].bg
+    };
+    assert_eq!(at("WAITING"), Color::Yellow);
+    assert_eq!(at("S slop-board"), Color::Cyan);
+    assert_eq!(at("slop-board"), super::view::selected_bg(true));
+}

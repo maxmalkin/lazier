@@ -2,15 +2,15 @@
 source: src/slop/tests.rs
 expression: t.backend()
 ---
-" lazier · slop  /work/lazier  base main@5444296  6 agents  3 need you  6 clashes"
+" lazier · slop  /wo…lazier  base main@5444296  6 agents   3 need you   6 clashes"
 "┌[1]─Agents────────────────────────────────────────────────────────────────────┐"
-"│● WAITING S slop-board  needs approval: Bash(ca…   2m +412 −96 ↑3 ↓0 ▲ overlap│"
-"│✓ DONE    E merge-tree-check  tests pass, ready …   6m +160 −1 ↑2 ↓1 ▲ overlap│"
-"│✓ DONE    D docs-slop  README section written          22m +57 −0 ↑1 ↓0 ▲ main│"
-"│◐ WORKING W watcher-ids  editing src/git/watch.rs  now +43 −16 ↑1 ↓0 ▲ overlap│"
-"│◐ WORKING I inotify-fallback  no hook: state fro…  40s +40 −12 ↑0 ↓0 ▲ overlap│"
-"│○ IDLE    M main  no hook: state from file changes             - +0 −0 ↑0 ↓0 ·│"
-"│○ EXITED  B bench-worktrees  process exited with co…   2d +31 −0 ↑4 ↓38 ▲ main│"
+"│ ● WAITING  S slop-board  needs approval: Bash(…   2m +412 −96 ↑3 ↓0 ▲ overlap│"
+"│ ✓ DONE     E merge-tree-check  tests pass, read…   6m +160 −1 ↑2 ↓1 ▲ overlap│"
+"│ ✓ DONE     D docs-slop  README section written        22m +57 −0 ↑1 ↓0 ▲ main│"
+"│ ◐ WORKING  W watcher-ids  editing src/git/watch…  now +43 −16 ↑1 ↓0 ▲ overlap│"
+"│ ◐ WORKING  I inotify-fallback  no hook: state f…  40s +40 −12 ↑0 ↓0 ▲ overlap│"
+"│ ○ IDLE     M main  no hook: state from file changes           - +0 −0 ↑0 ↓0 ·│"
+"│ ○ EXITED   B bench-worktrees  process exited with …   2d +31 −0 ↑4 ↓38 ▲ main│"
 "└────────────────────────────────────────────────────────────────────────1 of 7┘"
 "┌[3]─Changes vs main───────────┐┌[0]─Diff─src/ui/board.rs──────────────────────┐"
 "│A src/ui/board.rs      +201 −0││main...slop-board · 3 commits + work tree     │"

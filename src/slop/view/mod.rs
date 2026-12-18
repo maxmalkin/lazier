@@ -85,17 +85,14 @@ fn board_header(m: &Model, room: usize) -> Vec<Span<'static>> {
     let sep = || Span::raw("  ");
     let need = data::need_count(m);
     let clashes = data::clash_count(m);
-    let clash_color = if clashes > 0 { Color::Red } else { Color::DarkGray };
     let mut v = vec![dim("base "), fg(base_text(m), Color::Magenta), sep()];
     let agents = data::agents_count(m);
     v.push(Span::raw(format!("{agents} agent{}", if agents == 1 { "" } else { "s" })));
     v.push(sep());
-    v.push(bold(
-        format!("{need} need you"),
-        if need > 0 { Color::Yellow } else { Color::DarkGray },
-    ));
+    v.push(common::need_span(need));
     v.push(sep());
-    v.push(fg(format!("{clashes} clashes"), clash_color));
+    let text = format!("{clashes} clashes");
+    v.push(if clashes > 0 { bold(text, Color::Red) } else { dim(text) });
     if !m.grid.marked.is_empty() {
         v.push(sep());
         v.push(fg(format!("{} marked", m.grid.marked.len()), Color::Cyan));
@@ -219,6 +216,8 @@ pub fn grid_lines_for_test(m: &Model, width: usize) -> Vec<String> {
 }
 pub use agents::hook_starts;
 pub use common::max_scroll;
+#[cfg(test)]
+pub use common::selected_bg;
 pub use grid::tile_room;
 #[cfg(test)]
 pub use land::land_rows;

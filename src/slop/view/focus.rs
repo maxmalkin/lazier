@@ -6,7 +6,8 @@ use ratatui::widgets::{Block, Paragraph};
 
 use super::board::item_panel;
 use super::common::{
-    Table, age, badge, bold, dim, fg, lr, rows_panel, text_panel, text_slices, window,
+    AGENT, EXITED, IDLE, Table, age, ahead_behind, badge, bold, dim, fg, lr, rows_panel, soft,
+    text_panel, text_slices, window,
 };
 use super::data::{self, also};
 use crate::agent::State;
@@ -55,7 +56,7 @@ pub fn header(m: &Model, id: RowId) -> Vec<Span<'static>> {
         v.push(fg("folder missing", Color::Red));
     } else if let Some(s) = &r.summary {
         v.push(sep());
-        v.push(dim(format!("↑{} ↓{}", s.ahead, s.behind)));
+        v.extend(ahead_behind(s));
     }
     v.push(sep());
     v.push(dim("esc: back to the board"));
@@ -86,7 +87,7 @@ fn render_banner(frame: &mut Frame, area: Rect, m: &Model, r: &Row, marks: &Mark
     let msg = r.log.last.msg.clone().unwrap_or_default();
     let session = r.log.sessions.last().filter(|s| s.named).map(|s| short_id(&s.id));
     let mut left = vec![bold(format!("{} {word} {since}", glyph_of(kind)), color), Span::raw("  ")];
-    left.push(Span::raw(r.agent_name()));
+    left.push(fg(r.agent_name(), AGENT));
     if let Some(s) = session {
         left.push(dim(format!(" session {s} ")));
     } else {
@@ -126,8 +127,8 @@ fn session_state(s: Option<State>) -> (&'static str, Color) {
         Some(State::Done) => ("✓ DONE", Color::Green),
         Some(State::Working) => ("◐ RUN", Color::Cyan),
         Some(State::Error) => ("✕ FAIL", Color::Red),
-        Some(State::Exited) => ("○ EXIT", Color::DarkGray),
-        None => ("· SEEN", Color::DarkGray),
+        Some(State::Exited) => ("○ EXIT", EXITED),
+        None => ("· SEEN", IDLE),
     }
 }
 
@@ -135,8 +136,8 @@ fn session_lines(s: &Session, w: usize, now: u64, marks: &Marks) -> Vec<Line<'st
     let (word, color) = session_state(s.state);
     let id = if s.named { format!(" · session {}", short_id(&s.id)) } else { String::new() };
     let first = lr(
-        vec![bold(format!("{word:<7}"), color), Span::raw(format!("{}{id}", s.agent))],
-        vec![dim(age(marks, s.last, now))],
+        vec![bold(format!("{word:<7}"), color), fg(s.agent.clone(), AGENT), dim(id)],
+        vec![soft(age(marks, s.last, now))],
         w,
     );
     let what =

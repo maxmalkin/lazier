@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
-use super::common::{Table, bold, clip, dim, fg, pad, rows_panel, text_panel};
+use super::common::{AGENT, Table, bold, clip, dim, fg, pad, rows_panel, selected_bg, text_panel};
 use super::data::knows;
 use crate::slop::layout::{self, Pane};
 use crate::slop::model::{HookState, Model, Row};
@@ -59,7 +59,7 @@ fn rows(frame: &mut Frame, p: Pane, m: &Model, on: bool) {
         let agent = if r.shows_agent() { r.agent_name() } else { "-".to_string() };
         vec![Line::from(vec![
             Span::raw(pad(&r.name(), 22)),
-            fg(pad(&agent, 9), Color::Cyan),
+            fg(pad(&agent, 9), AGENT),
             Span::raw(pad(r.source(), 8)),
             dim(knows(r)),
         ])]
@@ -137,7 +137,7 @@ pub fn hook_lines(m: &Model, on: bool) -> (Vec<Line<'static>>, Vec<usize>) {
         let (text, color) = state_cell(&h.state);
         let mut head = Line::from(vec![bold(pad(h.agent, 8), Color::White), fg(text, color)]);
         if i == m.hooks_cur {
-            let bg = if on { Color::Blue } else { Color::Rgb(48, 48, 56) };
+            let bg = selected_bg(on);
             head = head.style(Style::new().bg(bg));
         }
         lines.push(head);

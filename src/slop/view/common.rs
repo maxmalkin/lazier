@@ -1,21 +1,43 @@
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
+use crate::git::slop::Summary;
 use crate::slop::agent_log::Kind;
+use crate::slop::model::Row;
 use crate::slop::time::{Marks, age_of};
 use crate::ui;
+
+pub const SOFT: Color = Color::Rgb(146, 154, 170);
+pub const AGENT: Color = Color::LightBlue;
+pub const IDLE: Color = Color::Rgb(160, 172, 198);
+pub const EXITED: Color = Color::Rgb(122, 130, 146);
 
 pub fn border(focused: bool) -> Color {
     if focused { Color::Green } else { Color::DarkGray }
 }
 
+pub fn selected_bg(focused: bool) -> Color {
+    if focused { Color::Rgb(38, 52, 84) } else { Color::Rgb(44, 47, 56) }
+}
+
+pub fn select(buf: &mut Buffer, area: Rect, focused: bool) {
+    let area = area.intersection(buf.area);
+    for at in area.positions() {
+        if buf[at].bg == Color::Reset {
+            buf[at].bg = selected_bg(focused);
+        }
+    }
+}
+
 pub fn block(title: &str, focused: bool) -> Block<'static> {
     let color = border(focused);
+    let name = if focused { color } else { Color::Gray };
     Block::bordered()
-        .title(Span::styled(title.to_string(), Style::new().fg(color).add_modifier(Modifier::BOLD)))
+        .title(Span::styled(title.to_string(), Style::new().fg(name).add_modifier(Modifier::BOLD)))
         .border_style(Style::new().fg(color))
 }
 
@@ -78,8 +100,7 @@ pub fn rows_panel(
         let rect = Rect { y: g.first_y + i as u16 * g.rowh, height: g.rowh, ..g.inner };
         frame.render_widget(Paragraph::new(row(idx, width)), rect);
         if idx == t.sel {
-            let bg = if t.focused { Color::Blue } else { Color::Rgb(48, 48, 56) };
-            frame.buffer_mut().set_style(rect, Style::new().bg(bg));
+            select(frame.buffer_mut(), rect, t.focused);
         }
     }
     if t.len > g.visible && g.visible > 0 {
@@ -191,6 +212,10 @@ pub fn dim(text: impl Into<String>) -> Span<'static> {
     Span::styled(text.into(), ui::DIM)
 }
 
+pub fn soft(text: impl Into<String>) -> Span<'static> {
+    fg(text, SOFT)
+}
+
 pub fn fg(text: impl Into<String>, color: Color) -> Span<'static> {
     Span::styled(text.into(), Style::new().fg(color))
 }
@@ -205,14 +230,47 @@ pub fn badge(kind: Kind) -> (&'static str, Color) {
         Kind::Error => ("✕ ERROR", Color::Red),
         Kind::Done => ("✓ DONE", Color::Green),
         Kind::Working => ("◐ WORKING", Color::Cyan),
-        Kind::Idle => ("○ IDLE", Color::DarkGray),
-        Kind::Exited => ("○ EXITED", Color::DarkGray),
+        Kind::Idle => ("○ IDLE", IDLE),
+        Kind::Exited => ("○ EXITED", EXITED),
     }
 }
 
 pub fn badge_span(kind: Kind) -> Span<'static> {
     let (text, color) = badge(kind);
-    bold(format!("{text:<9}"), color)
+    let (ink, fill) = match kind {
+        Kind::Idle => (Color::White, Color::Rgb(74, 84, 106)),
+        Kind::Exited => (SOFT, Color::Rgb(46, 50, 60)),
+        _ => (Color::Black, color),
+    };
+    bold(format!(" {text:<9} "), ink).bg(fill)
+}
+
+pub fn msg_color(r: &Row, kind: Kind) -> Color {
+    match kind {
+        _ if r.log.last_t == 0 => Color::DarkGray,
+        Kind::Waiting => Color::LightYellow,
+        Kind::Error => Color::LightRed,
+        _ => Color::Gray,
+    }
+}
+
+pub fn count(n: u32, text: String, color: Color) -> Span<'static> {
+    if n == 0 { dim(text) } else { fg(text, color) }
+}
+
+pub fn ahead_behind(s: &Summary) -> Vec<Span<'static>> {
+    vec![
+        count(s.ahead, format!("↑{}", s.ahead), Color::Cyan),
+        Span::raw(" "),
+        count(s.behind, format!("↓{}", s.behind), Color::Yellow),
+    ]
+}
+
+pub fn need_span(n: usize) -> Span<'static> {
+    if n == 0 {
+        return dim("0 need you");
+    }
+    bold(format!(" {n} need you "), Color::Black).bg(Color::Yellow)
 }
 
 pub fn age(marks: &Marks, t: u64, now: u64) -> String {
