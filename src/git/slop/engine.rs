@@ -463,9 +463,10 @@ impl Engine {
     pub fn start(tx: Sender<Msg>, path: &Path, base: Option<&str>) -> anyhow::Result<Engine> {
         let found = gix::ThreadSafeRepository::discover(path)?;
         let main = read::main_repo(&found.to_thread_local());
-        let root =
-            main.workdir().ok_or_else(|| anyhow::anyhow!("a bare repository has no work tree"))?;
-        let root = crate::git::canonical(root)?;
+        if main.workdir().is_none() && main.worktrees().unwrap_or_default().is_empty() {
+            anyhow::bail!("a bare repository with no worktree: add one with git worktree add");
+        }
+        let root = crate::git::canonical(main.workdir().unwrap_or(main.common_dir()))?;
         let common = crate::git::canonical(main.common_dir())?;
         let name =
             base.map(str::to_string).or_else(|| read::default_base(&main)).ok_or_else(|| {

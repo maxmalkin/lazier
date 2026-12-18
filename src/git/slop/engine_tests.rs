@@ -182,7 +182,47 @@ fn start_refuses_a_missing_base_and_a_bare_repo() {
         &fix.main,
         &["clone", "--quiet", "--bare", fix.main.to_str().unwrap(), bare.to_str().unwrap()],
     );
-    assert!(Engine::start(tx, &bare, Some("main")).is_err());
+    let err = Engine::start(tx, &bare, Some("main")).err().unwrap();
+    assert!(err.to_string().contains("git worktree add"), "{err}");
+}
+
+fn rows_from(path: &std::path::Path, want: usize) -> (RepoInfo, Vec<String>) {
+    let (tx, rx) = channel();
+    let engine = Engine::start(tx, path, None).expect("start");
+    let mut view = View::default();
+    assert!(view.pump(&rx, 20, |v| v.rows.len() >= want), "{:?}", view.rows);
+    let mut names: Vec<String> = view.rows.iter().map(|r| r.name.clone()).collect();
+    names.sort();
+    (engine.info().clone(), names)
+}
+
+#[test]
+fn a_bare_clone_with_worktrees_opens_from_any_of_them() {
+    let fix = Fix::new();
+    let bare = fix.parent.join("hub.git");
+    git_in(&fix.parent, &["clone", "--quiet", "--bare", fix.main.to_str().unwrap(), "hub.git"]);
+    let main_wt = fix.parent.join("hub-main");
+    let feat = fix.parent.join("hub-feat");
+    git_in(&bare, &["worktree", "add", "--quiet", main_wt.to_str().unwrap(), "main"]);
+    git_in(&bare, &["worktree", "add", "--quiet", "-b", "feat", feat.to_str().unwrap(), "main"]);
+    for start in [&main_wt, &feat, &bare] {
+        let (info, names) = rows_from(start, 2);
+        assert_eq!(info.base.name, "main");
+        assert_eq!(info.root, crate::git::canonical(&bare).unwrap());
+        assert_eq!(names, ["hub-feat", "hub-main"], "from {start:?}");
+    }
+}
+
+#[test]
+fn a_repo_marked_bare_by_mistake_still_opens() {
+    let fix = Fix::new();
+    let one = fix.tree("one");
+    fix.git(&["config", "core.bare", "true"]);
+    for start in [&fix.main, &one] {
+        let (info, names) = rows_from(start, 1);
+        assert_eq!(info.base.name, "main", "from {start:?}");
+        assert_eq!(names, ["repo-one"], "git treats the main folder as bare");
+    }
 }
 
 #[test]
