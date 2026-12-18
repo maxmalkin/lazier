@@ -1,11 +1,13 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, BorderType, Paragraph};
 
-use super::board::{file_line, spark_line, stats};
-use super::common::{age, badge, badge_span, bold, border, dim, fg, lr};
+use super::board::{file_line, spark_line, stats, who};
+use super::common::{
+    age, badge, badge_span, bold, border, dim, fg, lr, msg_color, need_span, selected_bg, soft,
+};
 use super::data;
 use crate::git::slop::{FileChange, RowId};
 use crate::slop::agent_log::Kind;
@@ -26,8 +28,7 @@ pub fn header(m: &Model) -> Vec<Span<'static>> {
     let mut v = vec![Span::raw("› grid"), sep()];
     v.push(Span::raw(format!("{n} {what}{}", if n == 1 { "" } else { "s" })));
     v.push(sep());
-    let color = if need > 0 { Color::Yellow } else { Color::DarkGray };
-    v.push(bold(format!("{need} need you"), color));
+    v.push(need_span(need));
     if page.count > 1 {
         v.push(sep());
         v.push(dim(format!("page {} of {}", page.at + 1, page.count)));
@@ -72,14 +73,15 @@ fn tile(frame: &mut Frame, area: Rect, number: u8, m: &Model, r: &Row, marks: &M
     let kind = r.kind(m.now);
     let on = m.grid_current() == Some(r.id());
     let color = match kind {
-        _ if on => border(true),
-        Kind::Waiting | Kind::Error => badge(kind).1,
+        Kind::Waiting | Kind::Error | Kind::Done => badge(kind).1,
+        _ if on => Color::White,
         _ => border(false),
     };
-    let title = format!("[{number}]─{} {}", r.tag, r.name());
-    let title = ui::shorten(&title, area.width.saturating_sub(2) as usize);
+    let name = ui::shorten(&format!("{} {}", r.tag, r.name()), area.width.saturating_sub(6).into());
+    let title = vec![bold(format!("[{number}]─"), color), bold(name, Color::White)];
     let block = Block::bordered()
-        .title(Span::styled(title, Style::new().fg(color).add_modifier(Modifier::BOLD)))
+        .border_type(if on { BorderType::Thick } else { BorderType::Plain })
+        .title(Line::from(title))
         .border_style(Style::new().fg(color));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -92,7 +94,7 @@ fn tile(frame: &mut Frame, area: Rect, number: u8, m: &Model, r: &Row, marks: &M
     let first = ui::list_offset(sel, files.len(), list);
     for (i, f) in files.iter().enumerate().skip(first).take(list) {
         let line = file_line(f, &data::also(m, r.id(), &f.path), width);
-        let bg = Style::new().bg(if on { Color::Blue } else { Color::Rgb(48, 48, 56) });
+        let bg = Style::new().bg(selected_bg(on));
         lines.push(if i == sel { line.patch_style(bg) } else { line });
     }
     lines.extend(diff_lines(m, r, path.as_deref(), (sel, files.len()), width, room));
@@ -101,15 +103,16 @@ fn tile(frame: &mut Frame, area: Rect, number: u8, m: &Model, r: &Row, marks: &M
 
 fn state_lines(m: &Model, r: &Row, width: usize, marks: &Marks) -> Vec<Line<'static>> {
     let kind = r.kind(m.now);
-    let who = format!(" {} · {}", r.agent_name(), r.source());
     let (flag, flag_color) = data::flag(m, r);
+    let mut state = vec![badge_span(kind), Span::raw(" ")];
+    state.extend(who(r));
     let mut work = stats(r, 3);
     work.push(Span::raw("  "));
     work.extend(spark_line(r, badge(kind).1, m.now, marks));
     vec![
-        lr(vec![badge_span(kind), dim(who)], vec![dim(age(marks, r.last_t(), m.now))], width),
-        Line::from(fg(ui::shorten(&data::msg_of(r, m.now), width), Color::Gray)),
-        lr(work, vec![fg(flag.to_string(), flag_color)], width),
+        lr(state, vec![soft(age(marks, r.last_t(), m.now))], width),
+        Line::from(fg(ui::shorten(&data::msg_of(r, m.now), width), msg_color(r, kind))),
+        lr(work, vec![bold(flag, flag_color)], width),
     ]
 }
 
