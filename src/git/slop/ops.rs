@@ -218,6 +218,14 @@ impl Shared {
             return refused(Op::Land, Some(id), "another command runs for this row".into(), false);
         };
         let base = self.lock().base.name.clone();
+        if !read::local_branch(repo, &base) {
+            let text = format!(
+                "{base} is not a local branch, so lazier cannot move it: make one with \
+                 git branch {} {base}",
+                base.trim_start_matches("origin/")
+            );
+            return refused(Op::Land, Some(id), text, false);
+        }
         let Some(tip) = self.base_tip(repo) else {
             return refused(Op::Land, Some(id), "cannot read the base".into(), false);
         };

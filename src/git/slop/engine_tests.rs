@@ -258,3 +258,44 @@ fn adding_a_worktree_does_not_recompute_the_others() {
     view.drain(&rx, 800);
     assert_eq!(view.counts[&main], before);
 }
+
+fn with_remote_main_only() -> (Fix, std::path::PathBuf) {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    let up = fix.parent.join("up.git");
+    git_in(&fix.parent, &["clone", "--quiet", "--bare", fix.main.to_str().unwrap(), "up.git"]);
+    fix.git(&["remote", "add", "origin", up.to_str().unwrap()]);
+    fix.git(&["fetch", "--quiet", "origin"]);
+    fix.git(&["checkout", "--quiet", "-b", "work"]);
+    fix.git(&["branch", "-D", "main"]);
+    (fix, feat)
+}
+
+#[test]
+fn with_no_local_main_the_base_is_the_remote_one() {
+    let (fix, feat) = with_remote_main_only();
+    for start in [&fix.main, &feat] {
+        let (tx, _rx) = channel();
+        let engine = Engine::start(tx, start, None).expect("start");
+        assert_eq!(engine.info().base.name, "origin/main", "from {start:?}");
+    }
+}
+
+#[test]
+fn a_reftable_repo_says_so() {
+    let parent = std::env::temp_dir().join(format!("lazier-reftable-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    std::fs::create_dir_all(&parent).unwrap();
+    let made = std::process::Command::new("git")
+        .args(["init", "--quiet", "--ref-format=reftable", "-b", "main"])
+        .arg(parent.join("r"))
+        .status();
+    if made.is_ok_and(|s| s.success()) {
+        let (tx, _rx) = channel();
+        let err = Engine::start(tx.clone(), &parent.join("r"), None).err().unwrap();
+        assert!(err.to_string().contains("reftable"), "{err}");
+        let err = crate::git::spawn(tx, &parent.join("r")).err().unwrap();
+        assert!(err.to_string().contains("reftable"), "{err}");
+    }
+    let _ = std::fs::remove_dir_all(&parent);
+}

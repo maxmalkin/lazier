@@ -263,3 +263,21 @@ fn landing_twice_is_refused_at_once() {
     let again = view.ask(&engine, &rx, Request::Land { id, busy: false });
     assert!(again.refused && again.output[0].contains("no commits"), "{again:?}");
 }
+
+#[test]
+fn land_onto_a_remote_base_is_refused_with_the_way_out() {
+    let fix = Fix::new();
+    let feat = fix.tree("feat");
+    commit_in(&feat, "a.txt", "a\n");
+    let up = fix.parent.join("up.git");
+    git_in(&fix.parent, &["clone", "--quiet", "--bare", fix.main.to_str().unwrap(), "up.git"]);
+    fix.git(&["remote", "add", "origin", up.to_str().unwrap()]);
+    fix.git(&["fetch", "--quiet", "origin"]);
+    fix.git(&["checkout", "--quiet", "-b", "work"]);
+    fix.git(&["branch", "-D", "main"]);
+    let (engine, rx, mut view) = boot(&fix, "origin/main");
+    let id = view.id_of(&feat);
+    let done = view.ask(&engine, &rx, Request::Land { id, busy: false });
+    assert!(done.refused, "{done:?}");
+    assert!(done.output[0].contains("git branch main origin/main"), "{done:?}");
+}
