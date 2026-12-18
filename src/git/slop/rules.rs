@@ -134,6 +134,10 @@ pub fn valid_name(name: &str) -> Result<(), String> {
 pub fn new_worktree_path(main: &Path, name: &str) -> Option<PathBuf> {
     let dir = main.file_name()?.to_str()?;
     let flat = name.replace('/', "-");
+    if matches!(dir, ".bare" | ".git") {
+        return Some(main.parent()?.join(flat));
+    }
+    let dir = dir.strip_suffix(".git").unwrap_or(dir);
     Some(main.parent()?.join(format!("{dir}-{flat}")))
 }
 
@@ -383,6 +387,10 @@ mod tests {
         assert_eq!(path, Path::new("/w/lazier-fix-1"));
         let flat = new_worktree_path(Path::new("/w/lazier"), "feat/x").unwrap();
         assert_eq!(flat, Path::new("/w/lazier-feat-x"));
+        let bare = new_worktree_path(Path::new("/w/lazier.git"), "fix-1").unwrap();
+        assert_eq!(bare, Path::new("/w/lazier-fix-1"));
+        let inside = new_worktree_path(Path::new("/w/lazier/.bare"), "fix-1").unwrap();
+        assert_eq!(inside, Path::new("/w/lazier/fix-1"));
     }
 
     #[test]
