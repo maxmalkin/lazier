@@ -20,10 +20,10 @@ codegen-units = 1
 strip = true
 
 [dependencies]
-anyhow = "1"
+anyhow = "1.0.47"
 gix = { version = "0.89.0", features = ["status", "max-performance-safe"] }
 notify = "8.2.0"
 ratatui = "0.30"
 
 [dev-dependencies]
-insta = "1"
+insta = "1.36"
