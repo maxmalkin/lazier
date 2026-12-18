@@ -93,6 +93,9 @@ impl Model {
     }
 
     pub fn toggle_mark(&mut self, id: RowId) {
+        if self.row(id).is_none() {
+            return;
+        }
         let marked = &mut self.grid.marked;
         match marked.iter().position(|m| *m == id) {
             Some(i) => {
@@ -121,9 +124,8 @@ impl Model {
         self.screen = Screen::Grid;
         self.focus = 1;
         self.scroll = [0; 8];
-        if !self.grid.ids.contains(&self.selected) {
-            self.select_row(first);
-        }
+        let keep = Some(self.selected).filter(|id| self.grid.ids.contains(id));
+        self.select_row(keep.unwrap_or(first));
     }
 
     pub fn grid_rows_changed(&mut self) {

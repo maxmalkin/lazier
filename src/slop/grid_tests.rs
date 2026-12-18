@@ -263,3 +263,44 @@ fn a_tile_starts_at_the_first_change_and_a_binary_file_shows_its_note() {
     assert_eq!(show(&text), "@@ -1 +1 @@");
     assert!(show(&format!("{head}Binary files differ\n")).starts_with("diff --git"));
 }
+
+#[test]
+fn a_larger_terminal_asks_for_the_tiles_that_now_fit() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let mut m = sample();
+    open(&mut m, &[], 80, 24);
+    m.out.clear();
+    let wide = Terminal::new(TestBackend::new(160, 45)).unwrap();
+    super::run::prepare(&wide, &mut m, NOW).unwrap();
+    assert_eq!(asked(&mut m).iter().map(|(id, _)| *id).collect::<Vec<_>>(), [6, 7]);
+}
+
+#[test]
+fn the_highlight_stays_when_another_agent_needs_you() {
+    let mut m = sample();
+    m.area = Rect::new(0, 0, 160, 45);
+    key(&mut m, 'g');
+    let before = m.grid_current();
+    let state = Some(crate::agent::State::Waiting);
+    m.take_events(6, vec![ev(0, state, "claude", "hook", "which one?")]);
+    m.tick(NOW);
+    assert_eq!((m.grid_current(), m.selected), (before, before.unwrap()));
+}
+
+#[test]
+fn a_tile_loads_until_its_summary_arrives() {
+    let mut m = sample();
+    open(&mut m, &[2], 100, 30);
+    m.row_mut(2).unwrap().summary = None;
+    let text = screen_text(&mut m, 100, 30);
+    assert!(text.contains("loading…") && !text.contains("no changes"), "{text}");
+}
+
+#[test]
+fn nothing_is_marked_before_the_first_rows() {
+    let mut m = Model::new("/work".into(), sample().base, env(false));
+    key(&mut m, ' ');
+    key(&mut m, 'g');
+    assert!(m.grid.marked.is_empty() && m.screen == Screen::Board);
+}

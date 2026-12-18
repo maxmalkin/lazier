@@ -124,6 +124,9 @@ fn diff_lines(
     if r.meta.prunable {
         return vec![Line::from(fg(data::GONE, Color::Red))];
     }
+    if r.summary.is_none() {
+        return vec![Line::from(dim("loading…"))];
+    }
     let Some(path) = path else {
         return vec![Line::from(dim("no changes against the base"))];
     };

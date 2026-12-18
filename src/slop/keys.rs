@@ -220,7 +220,7 @@ impl Model {
         match self.screen {
             Screen::Board => self.set_focus(id),
             Screen::Focus(_) => self.focus_panel(id),
-            Screen::Grid => self.pick_tile(usize::from(id.saturating_sub(1))),
+            Screen::Grid => {}
             Screen::Land => self.land_panel(id),
             Screen::Agents => self.agents_panel(id),
         }
