@@ -21,6 +21,9 @@ strip = true
 
 [dependencies]
 anyhow = "1"
+# Later versions of this crate, which gix uses, hold AVX-512 code. Some
+# Windows compilers cannot build that code. See issue 6.
+crc32fast = "=1.5.0"
 gix = { version = "0.89.0", features = ["status", "max-performance-safe"] }
 notify = "8.2.0"
 ratatui = "0.30"
