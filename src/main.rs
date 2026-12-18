@@ -10,6 +10,7 @@ mod tree;
 mod ui;
 
 use agent::State;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -49,13 +50,29 @@ fn flag_value(
     Ok(arg.strip_prefix(&format!("{name}=")).map(str::to_string))
 }
 
+fn unknown_option(arg: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!(
+        "unknown option '{arg}' in lazier {version}\n\
+         If the option is newer than that, update: cargo install --locked lazier"
+    )
+}
+
+fn folder_error(dir: &str, e: &std::io::Error) -> String {
+    match e.kind() {
+        ErrorKind::NotFound => format!("there is no folder '{dir}'"),
+        ErrorKind::NotADirectory => format!("'{dir}' is not a folder"),
+        _ => format!("cannot open '{dir}': {e}"),
+    }
+}
+
 fn parse_open(args: &[String]) -> Result<Args, String> {
     let mut out = Args { slop: false, path: None };
     for arg in args {
         if arg == "--slop" {
             out.slop = true;
         } else if arg.starts_with('-') {
-            return Err(format!("unknown option '{arg}'"));
+            return Err(unknown_option(arg));
         } else if out.path.replace(arg.clone()).is_some() {
             return Err("only one path is allowed".to_string());
         }
@@ -159,8 +176,11 @@ fn print_install(agent: &str, path: &std::path::Path, outcome: install::Outcome)
 }
 
 fn open(args: &Args) -> anyhow::Result<ExitCode> {
-    if let Some(dir) = &args.path {
-        std::env::set_current_dir(dir)?;
+    if let Some(dir) = &args.path
+        && let Err(e) = std::env::set_current_dir(dir)
+    {
+        eprintln!("lazier: {}", folder_error(dir, &e));
+        return Ok(ExitCode::FAILURE);
     }
     if args.slop {
         if !slop::git_found() {
@@ -261,6 +281,25 @@ mod tests {
         for args in bad {
             assert!(p(args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn an_unknown_option_names_the_version_and_how_to_update() {
+        let Err(text) = p(&["--new-thing"]) else { panic!("the option is known") };
+        let first = format!("unknown option '--new-thing' in lazier {}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(text.lines().next(), Some(first.as_str()));
+        assert!(text.contains("cargo install --locked lazier"));
+    }
+
+    #[test]
+    fn a_wrong_folder_is_named_in_the_error() {
+        let gone = "/no/such/folder/lazier";
+        let e = std::env::set_current_dir(gone).unwrap_err();
+        assert_eq!(folder_error(gone, &e), format!("there is no folder '{gone}'"));
+        let e = std::io::Error::from(ErrorKind::NotADirectory);
+        assert_eq!(folder_error("notes.txt", &e), "'notes.txt' is not a folder");
+        let e = std::io::Error::from(ErrorKind::PermissionDenied);
+        assert!(folder_error("private", &e).starts_with("cannot open 'private': "));
     }
 
     #[test]
