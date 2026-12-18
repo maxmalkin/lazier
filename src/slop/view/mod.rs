@@ -3,6 +3,7 @@ mod board;
 mod common;
 mod data;
 mod focus;
+mod grid;
 mod land;
 mod overlay;
 
@@ -24,6 +25,7 @@ pub fn render(frame: &mut Frame, m: &Model, marks: &Marks) {
     match m.screen {
         Screen::Board => board::render(frame, m, marks),
         Screen::Focus(_) => focus::render(frame, m, marks, c.banner),
+        Screen::Grid => grid::render(frame, m, marks),
         Screen::Land => land::render(frame, m, marks),
         Screen::Agents => agents::render(frame, m, marks),
     }
@@ -57,6 +59,7 @@ fn header(m: &Model, width: usize) -> Line<'static> {
             spans.extend(board_header(m, width.saturating_sub(common::width_of(&spans))))
         }
         Screen::Focus(id) => spans.extend(focus::header(m, id)),
+        Screen::Grid => spans.extend(grid::header(m)),
         Screen::Land => {
             spans.push(Span::raw("› land"));
             spans.push(sep());
@@ -93,6 +96,10 @@ fn board_header(m: &Model, room: usize) -> Vec<Span<'static>> {
     ));
     v.push(sep());
     v.push(fg(format!("{clashes} clashes"), clash_color));
+    if !m.grid.marked.is_empty() {
+        v.push(sep());
+        v.push(fg(format!("{} marked", m.grid.marked.len()), Color::Cyan));
+    }
     if m.no_git_watch {
         v.push(sep());
         v.push(fg("no watch", Color::Red));
@@ -130,18 +137,19 @@ fn hints(m: &Model) -> Vec<(&'static str, &'static str)> {
     match m.screen {
         Screen::Board => board_hints(tmux),
         Screen::Focus(_) => focus::hints(tmux),
+        Screen::Grid => grid::hints(tmux),
         Screen::Land => land::hints(tmux),
         Screen::Agents => agents::hints(),
     }
 }
 
 fn board_hints(tmux: bool) -> Vec<(&'static str, &'static str)> {
-    let mut v = vec![("<enter>", "Focus"), ("L", "Land screen"), ("a", "Agents")];
+    let mut v = vec![("<enter>", "Focus"), ("g", "Grid"), ("L", "Land screen"), ("a", "Agents")];
     if tmux {
         v.push(("t", "Terminal"));
     }
     v.extend([("l", "Land"), ("r", "Rebase"), ("n", "New"), ("d", "Remove")]);
-    v.extend([("J/K", "File"), ("?", "Keys"), ("q", "Quit")]);
+    v.extend([("J/K", "File"), ("space", "Mark"), ("?", "Keys"), ("q", "Quit")]);
     v
 }
 
@@ -211,6 +219,7 @@ pub fn grid_lines_for_test(m: &Model, width: usize) -> Vec<String> {
 }
 pub use agents::hook_starts;
 pub use common::max_scroll;
+pub use grid::tile_room;
 #[cfg(test)]
 pub use land::land_rows;
 

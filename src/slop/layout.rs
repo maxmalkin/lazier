@@ -55,6 +55,7 @@ pub fn panes(m: &Model) -> Vec<Pane> {
     match m.screen {
         Screen::Board => board(body, big),
         Screen::Focus(_) => focus(m, body, big),
+        Screen::Grid => grid(m, body),
         Screen::Land => land(m, body, big),
         Screen::Agents => agents(m, body, big),
     }
@@ -83,6 +84,11 @@ fn board(body: Rect, big: bool) -> Vec<Pane> {
     let [p3, p0] =
         Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(bottom);
     vec![pane(1, top), pane(3, p3), pane(0, p0)]
+}
+
+fn grid(m: &Model, body: Rect) -> Vec<Pane> {
+    let tiles = super::grid::rects(body, m.grid_page().ids.len());
+    (1..).zip(tiles).map(|(id, rect)| pane(id, rect)).collect()
 }
 
 fn lower_only(body: Rect, top_h: u16, top: u8, lower: u8) -> Vec<Pane> {

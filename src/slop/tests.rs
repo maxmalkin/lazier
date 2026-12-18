@@ -7,7 +7,7 @@ use super::fixture::*;
 use super::model::{HookState, Model, Overlay, Screen};
 use crate::event::Msg;
 
-fn snap(name: &str, m: &mut Model, w: u16, h: u16) {
+pub fn snap(name: &str, m: &mut Model, w: u16, h: u16) {
     settle(m);
     let t = draw(m, w, h);
     insta::with_settings!({snapshot_path => "../snapshots", prepend_module_to_snapshot => false}, {
@@ -660,7 +660,7 @@ fn y_copies_the_claude_json_and_keys_move() {
     assert_eq!(m.screen, Screen::Board);
 }
 
-fn mouse(m: &mut Model, kind: MouseEventKind, x: u16, y: u16) {
+pub fn mouse(m: &mut Model, kind: MouseEventKind, x: u16, y: u16) {
     let ev = MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE };
     m.update(Msg::Mouse(ev));
 }
@@ -824,12 +824,14 @@ fn a_screen_without_ages_or_sparklines_has_no_deadline() {
 #[test]
 fn no_size_makes_the_screens_panic() {
     for (w, h) in [(0, 0), (1, 1), (3, 2), (20, 5), (40, 10), (80, 12)] {
-        for screen in [Screen::Board, Screen::Focus(2), Screen::Land, Screen::Agents] {
+        let screens = [Screen::Board, Screen::Focus(2), Screen::Land, Screen::Agents, Screen::Grid];
+        for screen in screens {
             let mut m = sample();
+            m.go_grid();
             m.screen = screen;
             m.area = ratatui::layout::Rect::new(0, 0, w, h);
             let _ = marks_of(&mut m, w, h);
-            for c in "jkJKlLrRtbyi?0123456\t".chars() {
+            for c in "jkJKlLrRtbyi?0123456\t g".chars() {
                 key(&mut m, c);
                 let _ = marks_of(&mut m, w, h);
                 m.overlay = Overlay::None;
@@ -1080,7 +1082,7 @@ fn j_on_the_hook_pane_scrolls_to_the_agent_and_the_wheel_scrolls() {
     assert!(m.scroll[5] <= before);
 }
 
-fn screen_text(m: &mut Model, w: u16, h: u16) -> String {
+pub fn screen_text(m: &mut Model, w: u16, h: u16) -> String {
     settle(m);
     draw(m, w, h).backend().to_string()
 }
@@ -1116,12 +1118,13 @@ fn last_line(m: &mut Model, w: u16, h: u16) -> String {
 
 #[test]
 fn the_keys_hint_stays_on_the_bar_at_80x24_on_every_screen() {
-    for screen in ['b', 'f', 'l', 'a'] {
+    for screen in ['b', 'f', 'l', 'a', 'g'] {
         let mut m = sample();
         match screen {
             'f' => open_focus(&mut m, 2, 80, 24),
             'l' => open_land(&mut m, 80, 24),
             'a' => open_agents(&mut m, 80, 24),
+            'g' => key(&mut m, 'g'),
             _ => {}
         }
         let bar = last_line(&mut m, 80, 24);

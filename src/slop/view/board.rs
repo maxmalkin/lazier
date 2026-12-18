@@ -1,6 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 
 use super::common::{
@@ -66,7 +66,10 @@ fn row_lines(m: &Model, r: &Row, w: usize, rowh: u16, marks: &Marks) -> Vec<Line
     let kind = r.kind(m.now);
     let age_text = age(marks, r.last_t(), m.now);
     let (flag, flag_color) = data::flag(m, r);
-    let tag = bold(format!(" {} ", r.tag), Color::White);
+    let mut tag = bold(format!(" {} ", r.tag), Color::White);
+    if m.grid.marked.contains(&r.id()) {
+        tag = tag.black().on_cyan();
+    }
     let name = bold(r.name(), Color::White);
     if rowh == 1 {
         let left = vec![badge_span(kind), tag, name, Span::raw("  "), dim(data::msg_of(r, m.now))];

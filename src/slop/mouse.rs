@@ -31,10 +31,21 @@ impl Model {
             return false;
         };
         match dir {
+            d if self.screen == Screen::Grid => self.grid_mouse(p, d),
             0 => self.click(p, ev.row),
             d => self.wheel(p, d),
         }
         true
+    }
+
+    fn grid_mouse(&mut self, p: Pane, d: isize) {
+        let at = usize::from(p.id.saturating_sub(1));
+        if d == 0 {
+            return self.click_tile(at);
+        }
+        if let Some(id) = self.grid_page().ids.get(at).copied() {
+            self.grid_scroll(id, d * WHEEL_LINES);
+        }
     }
 
     fn click(&mut self, p: Pane, y: u16) {

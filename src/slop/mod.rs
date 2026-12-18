@@ -4,6 +4,9 @@ mod brief;
 mod cache;
 #[cfg(test)]
 mod fixture;
+mod grid;
+#[cfg(test)]
+mod grid_tests;
 mod keys;
 mod layout;
 mod lines;

@@ -104,8 +104,7 @@ fn session(
     let mut dirty = true;
     loop {
         let (now, sub) = clock();
-        model.tick(now);
-        model.sync();
+        prepare(terminal, &mut model, now)?;
         let full = flush(&mut model, &live);
         ring(&mut model);
         if model.quit {
@@ -149,6 +148,18 @@ pub fn absorb(model: &mut Model, first: Msg, rx: &Receiver<Msg>) -> bool {
 pub fn repaint<B: Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
     let size = terminal.size()?;
     terminal.resize(Rect::new(0, 0, size.width, size.height))
+}
+
+pub fn prepare<B: Backend>(
+    terminal: &Terminal<B>,
+    model: &mut Model,
+    now: u64,
+) -> Result<(), B::Error> {
+    let size = terminal.size()?;
+    model.area = Rect::new(0, 0, size.width, size.height);
+    model.tick(now);
+    model.sync();
+    Ok(())
 }
 
 fn draw(terminal: &mut DefaultTerminal, model: &mut Model) -> Result<Marks> {

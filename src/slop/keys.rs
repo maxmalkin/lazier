@@ -32,6 +32,7 @@ impl Model {
         match self.screen {
             Screen::Board => self.board_key(key.code),
             Screen::Focus(id) => self.focus_key(id, key.code),
+            Screen::Grid => self.grid_key(key.code),
             Screen::Land => self.land_key(key.code),
             Screen::Agents => self.agents_key(key.code),
         }
@@ -98,6 +99,9 @@ impl Model {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('L') => self.go_land(),
             KeyCode::Char('a') => self.go_agents(),
+            KeyCode::Char('g') => self.go_grid(),
+            KeyCode::Char(' ') => self.toggle_mark(id),
+            KeyCode::Esc => self.grid.marked.clear(),
             KeyCode::Char('J') => self.pick_file(1),
             KeyCode::Char('K') => self.pick_file(-1),
             KeyCode::Char('t') => self.do_terminal(id),
@@ -119,6 +123,7 @@ impl Model {
             return self.focus_step(id, d);
         }
         match code {
+            KeyCode::Esc | KeyCode::Char('q') if self.grid.back => self.show_grid(),
             KeyCode::Esc | KeyCode::Char('q') => self.go_board(),
             KeyCode::Enter => self.full_lazier(id),
             KeyCode::Char('t') => self.do_terminal(id),
@@ -215,6 +220,7 @@ impl Model {
         match self.screen {
             Screen::Board => self.set_focus(id),
             Screen::Focus(_) => self.focus_panel(id),
+            Screen::Grid => {}
             Screen::Land => self.land_panel(id),
             Screen::Agents => self.agents_panel(id),
         }

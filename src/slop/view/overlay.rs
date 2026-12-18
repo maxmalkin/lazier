@@ -64,6 +64,9 @@ pub fn help_lines(screen: Screen) -> Vec<(&'static str, &'static str)> {
         Screen::Board => vec![
             ("j/k, arrows", "move between worktrees"),
             ("<enter>", "open one worktree"),
+            ("space", "mark a worktree for the grid"),
+            ("g", "grid: the marked worktrees side by side, or all"),
+            ("esc", "clear the marks"),
             ("L", "open the land queue"),
             ("a", "open the agents page"),
             ("J/K", "pick a changed file"),
@@ -86,6 +89,17 @@ pub fn help_lines(screen: Screen) -> Vec<(&'static str, &'static str)> {
             ("l", "land the branch"),
             ("r", "rebase the branch"),
             ("b", "copy the brief for the agent"),
+        ],
+        Screen::Grid => vec![
+            ("esc, q, g", "back to the board"),
+            ("tab, j/k", "next or previous worktree, and page"),
+            ("arrows, 1-6", "pick a tile"),
+            ("<enter>", "open the worktree in focus"),
+            ("J/K", "pick a changed file"),
+            ("pgup/pgdn", "scroll the diff"),
+            ("t", "go to the terminal of the agent"),
+            ("l", "land the branch"),
+            ("r", "rebase the branch"),
         ],
         Screen::Land => vec![
             ("esc, q", "back to the board"),
