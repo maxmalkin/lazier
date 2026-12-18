@@ -89,6 +89,11 @@ works in its own git worktree. Run:
 lazier --slop
 ```
 
+This needs lazier 1.0.0 or later. An older version takes `--slop` for a folder
+name and stops with `os error 2`. Update it with `cargo install --locked lazier`,
+or take the newest archive from the
+[releases page](https://github.com/maxmalkin/lazier/releases).
+
 Without `--slop`, lazier opens the normal view. Slop mode lands worktrees on
 the default branch of `origin`. If there is none, it uses `main`, then
 `master`.
