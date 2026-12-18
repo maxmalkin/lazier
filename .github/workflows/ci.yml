@@ -27,3 +27,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --locked
       - run: cargo test --locked
+
+  minimum:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88
+      - name: Take the lowest versions that Cargo.toml allows
+        run: cargo update -Z direct-minimal-versions
+        env:
+          RUSTC_BOOTSTRAP: 1
+      - run: cargo test --locked
