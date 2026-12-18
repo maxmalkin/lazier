@@ -144,11 +144,13 @@ pub fn new_worktree_path(main: &Path, name: &str) -> Option<PathBuf> {
 pub fn pick_base(
     origin: Option<String>,
     has: impl Fn(&str) -> bool,
+    remote: impl Fn(&str) -> bool,
     current: Option<String>,
 ) -> Option<String> {
-    let first = origin.filter(|b| has(b));
-    let named = ["main", "master"].into_iter().find(|b| has(b)).map(str::to_string);
-    first.or(named).or(current)
+    let names = || origin.as_deref().into_iter().chain(["main", "master"]);
+    let local = names().find(|b| has(b)).map(str::to_string);
+    let far = || names().find(|b| remote(b)).map(|b| format!("origin/{b}"));
+    local.or_else(far).or(current)
 }
 
 pub fn pane_ok(pane: &str) -> bool {
@@ -396,19 +398,27 @@ mod tests {
     #[test]
     fn the_default_base_follows_the_order() {
         let has = |names: &'static [&'static str]| move |b: &str| names.contains(&b);
+        let none = has(&[]);
         let cur = Some("work".to_string());
+        let pick = |origin: Option<&str>, local, remote, current: Option<String>| {
+            pick_base(origin.map(str::to_string), local, remote, current)
+        };
         assert_eq!(
-            pick_base(Some("dev".into()), has(&["dev", "main"]), cur.clone()).as_deref(),
+            pick(Some("dev"), has(&["dev", "main"]), none, cur.clone()).as_deref(),
             Some("dev")
         );
+        assert_eq!(pick(Some("dev"), has(&["main"]), none, cur.clone()).as_deref(), Some("main"));
+        assert_eq!(pick(None, has(&["master", "x"]), none, cur.clone()).as_deref(), Some("master"));
         assert_eq!(
-            pick_base(Some("dev".into()), has(&["main"]), cur.clone()).as_deref(),
+            pick(None, has(&["main", "master"]), none, cur.clone()).as_deref(),
             Some("main")
         );
-        assert_eq!(pick_base(None, has(&["master", "x"]), cur.clone()).as_deref(), Some("master"));
-        assert_eq!(pick_base(None, has(&["main", "master"]), cur.clone()).as_deref(), Some("main"));
-        assert_eq!(pick_base(None, has(&[]), cur).as_deref(), Some("work"));
-        assert_eq!(pick_base(None, has(&[]), None), None);
+        assert_eq!(pick(None, none, none, cur.clone()).as_deref(), Some("work"));
+        assert_eq!(pick(None, none, none, None), None);
+        let far = has(&["dev", "main"]);
+        assert_eq!(pick(Some("dev"), none, far, cur.clone()).as_deref(), Some("origin/dev"));
+        assert_eq!(pick(None, none, far, cur.clone()).as_deref(), Some("origin/main"));
+        assert_eq!(pick(None, has(&["master"]), far, cur).as_deref(), Some("master"));
     }
 
     #[test]

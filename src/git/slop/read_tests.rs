@@ -169,6 +169,9 @@ fn the_default_base_follows_origin_then_main_then_master() {
     assert_eq!(read::default_base(&fix.open()).as_deref(), Some("master"));
     fix.git(&["checkout", "--quiet", "-b", "work"]);
     fix.git(&["branch", "-D", "master"]);
+    assert_eq!(read::default_base(&fix.open()).as_deref(), Some("origin/dev"));
+    fix.git(&["update-ref", "-d", "refs/remotes/origin/HEAD"]);
+    fix.git(&["update-ref", "-d", "refs/remotes/origin/dev"]);
     assert_eq!(read::default_base(&fix.open()).as_deref(), Some("work"));
 }
 

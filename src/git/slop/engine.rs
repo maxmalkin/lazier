@@ -463,6 +463,9 @@ impl Engine {
     pub fn start(tx: Sender<Msg>, path: &Path, base: Option<&str>) -> anyhow::Result<Engine> {
         let found = gix::ThreadSafeRepository::discover(path)?;
         let main = read::main_repo(&found.to_thread_local());
+        if read::reftable(&main) {
+            anyhow::bail!(read::REFTABLE);
+        }
         if main.workdir().is_none() && main.worktrees().unwrap_or_default().is_empty() {
             anyhow::bail!("a bare repository with no worktree: add one with git worktree add");
         }

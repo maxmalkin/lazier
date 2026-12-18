@@ -544,5 +544,15 @@ pub fn merge_text(repo: &gix::Repository, base: &str, head: &str, path: &str) ->
 
 pub fn default_base(repo: &gix::Repository) -> Option<String> {
     let main = main_repo(repo);
-    super::slop::pick_base(origin_head(&main), |b| local_branch(&main, b), head_name(&main))
+    let local = |b: &str| local_branch(&main, b);
+    let remote = |b: &str| main.find_reference(format!("refs/remotes/origin/{b}").as_str()).is_ok();
+    super::slop::pick_base(origin_head(&main), local, remote, head_name(&main))
+}
+
+pub const REFTABLE: &str = "this repository keeps its refs in the reftable format, \
+     which lazier cannot read yet";
+
+pub fn reftable(repo: &gix::Repository) -> bool {
+    let kind = repo.config_snapshot().string("extensions.refStorage");
+    kind.is_some_and(|k| k.to_string().eq_ignore_ascii_case("reftable"))
 }

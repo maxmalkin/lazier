@@ -334,6 +334,9 @@ impl Git {
 /// handle goes away, the read results and the watchers stop sending.
 pub fn spawn(event_tx: Sender<Msg>, start: &Path) -> anyhow::Result<Git> {
     let shared = Arc::new(gix::ThreadSafeRepository::discover(start)?);
+    if read::reftable(&shared.to_thread_local()) {
+        anyhow::bail!(read::REFTABLE);
+    }
     let root: PathBuf = shared.work_dir().map(Into::into).unwrap_or_else(|| shared.path().into());
     // Discovery can give a relative path such as ".". A full path is needed
     // to name the parent directory and to compare worktrees.
